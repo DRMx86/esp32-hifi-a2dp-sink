@@ -29,7 +29,7 @@ phone ──BR/EDR──> ESP32 controller (VHCI, core 1)
                               ± 1-frame drift slip
                                           ▼
                  I2S1 std Philips, master, APLL → PCM5102A
-                 BCLK GPIO27, LRCK GPIO25, DATA GPIO26 (no MCLK)
+                 BCLK GPIO25, DATA GPIO26, LRCK GPIO27 (no MCLK)
 ```
 
 * **Back-pressure**: the worker runs in deferred-PCM mode. The PCM hook copies
@@ -126,26 +126,51 @@ partition, so the bootloader always starts the factory app at 0x10000. Console: 
 Using the speaker with a Windows PC (codec switching, AAC, troubleshooting): see
 [docs/windows-pc.md](../../docs/windows-pc.md).
 
-## OLED display (optional)
+## LCD display (ideaspark board)
 
-An SSD1306 module (I2C, 128x64 or 128x32) shows the phone's AVRCP metadata: title (large, scrolls when too wide),
-artist, album, plus a status bar with play/pause icon, codec, sample rate/bit depth and volume. With no phone it
-shows the device name and "Waiting for phone" / "Pairing mode...". The panel is switched off after 5 minutes without a
-phone (burn-in) and on again when one connects. No panel attached is fine: the task just probes the bus every 5 s.
+The ideaspark ESP32 1.9" TFT board has an ST7789 panel (170x320, used landscape as 320x170) wired to fixed pins. The
+screen shows:
 
-| Signal | Default | Override (`-D` in `main/CMakeLists.txt`) |
+* **center**: song title (large), artist and album. Every line is centered; a line that is too wide scrolls instead.
+* **corners**: codec (top left), volume (top right), sample rate / bit depth (bottom left), play state (bottom right).
+* **volume popup**: when the phone changes the volume, "Volume  25%" and a bar replace the metadata for 1.5 s, then
+  the metadata comes back.
+* no phone: device name and "Waiting for phone" / "Pairing mode...". The backlight is switched off after 5 minutes
+  without a phone and on again when one connects.
+
+| Signal | GPIO | | Signal | GPIO |
+|---|---|---|---|---|
+| LCD MOSI | 23 | | I2S BCK (PCM5102A) | 25 |
+| LCD SCLK | 18 | | I2S DIN | 26 |
+| LCD CS | 15 | | I2S LRCK / WS | 27 |
+| LCD DC | 2 | | status LED (optional) | 22 |
+| LCD RST | 4 | | BOOT button | 0 |
+| LCD backlight | 32 | | console UART0 | 1 / 3 |
+
+Options (`-D` in `main/CMakeLists.txt`):
+
+| Option | Default | |
 |---|---|---|
-| SDA | GPIO21 | `OLED_GPIO_SDA` |
-| SCL | GPIO19 | `OLED_GPIO_SCL` |
-| I2C address | 0x3C | `OLED_I2C_ADDR` (0x3D for some modules) |
-| Height | 64 | `OLED_HEIGHT=32` |
-| Rotate 180° | off | `OLED_FLIP=1` |
-| Idle power-off | 300000 ms | `OLED_IDLE_OFF_MS` (0 = never) |
+| `LCD_FLIP` | 0 | 1 rotates the picture by 180° |
+| `LCD_INVERT` | 1 | 0 if the colors look negative |
+| `LCD_BGR` | 0 | 1 if red and blue are swapped |
+| `LCD_Y_OFFSET` | 35 | position of the 170-pixel side in the controller's RAM |
+| `LCD_SPI_HZ` | 40000000 | lower it if the picture shows noise |
+| `LCD_IDLE_OFF_MS` | 300000 | backlight off without a phone (0 = never) |
 
-GPIO22 is the status LED, so the usual 21/22 pair is not used. The display runs in its own priority-1 task on core 0
-and only receives a copy of the state from the host loop, so it never calls into the Bluetooth stack. The text
-renderer (`main/oled_render.c`) has no ESP-IDF dependency; `host_test/oled_render_test.c` builds on a PC (see its
-header for the command) and can dump every screen as an image.
+The display runs in its own priority-1 task on core 0 and only receives a copy of the state from the host loop, so it
+never calls into the Bluetooth stack. There is no frame buffer (it would take 108 KB): the screen is a few
+rectangles, and only the ones that changed are rendered in 8-row strips (5 KB) and sent.
+
+The SPI is driven through ESP-IDF's SPI HAL with the CPU filling the 64-byte FIFO instead of the `spi_master` driver
+and DMA: that driver puts about 2 KB of ISR code into IRAM, and this firmware's IRAM is already full to within a few
+bytes. The HAL runs from flash; sending a 5 KB strip costs about 1.5 ms of CPU in the priority-1 display task, which
+sleeps between frames so the idle task always runs.
+
+**Scrolling engine.** All motion of scrolling text is decided in `main/lcd_scroll.c`: `lcd_scroll_offset()` returns
+the text's pixel offset for the time since it appeared. Replace that function to change how it moves; the renderer
+needs nothing else. The renderer (`main/lcd_render.c`) has no ESP-IDF dependency; `host_test/lcd_render_test.c`
+builds on a PC (see its header for the command) and can dump every screen as an image.
 
 ## Intentionally left out
 

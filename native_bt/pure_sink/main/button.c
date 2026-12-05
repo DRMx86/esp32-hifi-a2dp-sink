@@ -5,9 +5,10 @@
 
 #include <stdatomic.h>
 
+#include "board_pins.h"
 #include "driver/gpio.h"
 
-#define BUTTON_GPIO GPIO_NUM_0
+#define BUTTON_GPIO ((gpio_num_t)PIN_BOOT_BUTTON)
 #define DEBOUNCE_MS 30u
 #define SHORT_MAX_MS 1500u
 #define LONG_MS 3000u

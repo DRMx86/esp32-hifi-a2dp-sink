@@ -48,12 +48,20 @@ The phone chooses the codec. Pick one in Android's Developer options, or let it 
 
 ## Hardware
 
-| ESP32 | PCM5102A DAC |
+This branch (`esp32-ideaspark`) targets the **ideaspark ESP32 1.9" TFT LCD board** (ST7789, 170x320, 4 MB flash, no
+PSRAM). The three I2S pins are neighbours on the board's left header, in the same order as on a PCM5102A module:
+
+| ESP32 (ideaspark) | PCM5102A DAC |
 |---|---|
-| GPIO27 | BCK |
-| GPIO25 | LRCK (WS) |
-| GPIO26 | DIN |
+| GPIO25 (D25) | BCK |
+| GPIO26 (D26) | DIN |
+| GPIO27 (D27) | LCK (LRCK / WS) |
 | 3V3 / GND | VIN / GND, SCK → GND |
+
+The LCD is wired on the board and uses GPIO23 (MOSI), 18 (SCLK), 15 (CS), 2 (DC), 4 (RST) and 32 (backlight); none of
+them overlaps the I2S pins, the status LED (GPIO22) or the BOOT button (GPIO0). All pins are listed in
+[`native_bt/pure_sink/main/board_pins.h`](native_bt/pure_sink/main/board_pins.h), which fails the build if two
+functions ever share a GPIO. See the [LCD section](native_bt/pure_sink/README.md#lcd-display-ideaspark-board).
 
 * Any original ESP32 module with 4 MB flash (no PSRAM needed).
 * BOOT button (GPIO0): short press = play/pause, hold 3 s = pairing mode for 120 s.
