@@ -157,6 +157,7 @@ Options (`-D` in `main/CMakeLists.txt`):
 | `LCD_Y_OFFSET` | 35 | position of the 170-pixel side in the controller's RAM |
 | `LCD_SPI_HZ` | 40000000 | lower it if the picture shows noise |
 | `LCD_IDLE_OFF_MS` | 300000 | backlight off without a phone (0 = never) |
+| `LCD_VOLUME_HIGH_PCT` | 80 | the volume popup bar turns from light green to red from this level |
 
 The display runs in its own priority-1 task on core 0 and only receives a copy of the state from the host loop, so it
 never calls into the Bluetooth stack. There is no frame buffer (it would take 108 KB): the screen is a few
@@ -167,9 +168,12 @@ and DMA: that driver puts about 2 KB of ISR code into IRAM, and this firmware's 
 bytes. The HAL runs from flash; sending a 5 KB strip costs about 1.5 ms of CPU in the priority-1 display task, which
 sleeps between frames so the idle task always runs.
 
-**Scrolling engine.** All motion of scrolling text is decided in `main/lcd_scroll.c`: `lcd_scroll_offset()` returns
-the text's pixel offset for the time since it appeared. Replace that function to change how it moves; the renderer
-needs nothing else. The renderer (`main/lcd_render.c`) has no ESP-IDF dependency; `host_test/lcd_render_test.c`
+**Scrolling engine.** Ported from the `OLED_ESP32S3_PICOW_SSD1306` sketch and kept in `main/lcd_scroll.c`
+(`lcd_scroll_step()`): artist, title and album take turns (in that order). A line that fits is skipped at once; a
+long one waits 3 s, moves left 1 px every 15 ms until its end is flush with the right edge, waits 1.5 s, snaps back
+and passes the turn on. New text restarts the cycle. The timings are `LCD_SCROLL_START_PAUSE_MS`,
+`LCD_SCROLL_END_PAUSE_MS`, `LCD_SCROLL_STEP_MS` and `LCD_SCROLL_STEP_PX`; replace `lcd_scroll_step()` to change how
+text moves. The renderer (`main/lcd_render.c`) has no ESP-IDF dependency; `host_test/lcd_render_test.c`
 builds on a PC (see its header for the command) and can dump every screen as an image.
 
 ## Intentionally left out

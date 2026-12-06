@@ -272,8 +272,7 @@ static void display_task(void *unused) {
                 last_full = now;
             }
             lcd_scene_update(&scene, &info, now);
-            for (unsigned i = 0; i < LCD_BAND_COUNT; ++i) {
-                if (!lcd_scene_band_dirty(&scene, i)) continue;
+            for (unsigned i; (i = lcd_scene_next_dirty(&scene)) < LCD_BAND_COUNT;) {
                 draw_band(&scene.band[i]);
                 lcd_scene_band_done(&scene, i);
             }

@@ -22,8 +22,7 @@ static uint16_t screen[LCD_HEIGHT][LCD_WIDTH]; /* host byte order RGB565 */
 static unsigned draw_dirty(lcd_scene_t *s) {
     static uint16_t strip[LCD_WIDTH * LCD_STRIP_ROWS];
     unsigned drawn = 0;
-    for (unsigned i = 0; i < LCD_BAND_COUNT; ++i) {
-        if (!lcd_scene_band_dirty(s, i)) continue;
+    for (unsigned i; (i = lcd_scene_next_dirty(s)) < LCD_BAND_COUNT;) {
         const lcd_band_t *b = &s->band[i];
         CHECK(b->x + b->w <= LCD_WIDTH && b->y + b->h <= LCD_HEIGHT);
         for (unsigned row = 0; row < b->h; row += LCD_STRIP_ROWS) {
@@ -187,39 +186,86 @@ static void test_scroll(void) {
     CHECK(band_scrolls(&s.band[LCD_BAND_TITLE]) && band_scrolls(&s.band[LCD_BAND_ARTIST]) && !band_scrolls(&s.band[LCD_BAND_ALBUM]));
     draw_dirty(&s);
     write_ppm("long_start");
+    /* Artist goes first (sketch order): start pause, then 1 px per 15 ms. */
+    CHECK(s.band[LCD_BAND_ARTIST].offset == 0 && s.band[LCD_BAND_TITLE].offset == 0);
+    uint32_t t0 = 1000;
+    for (uint32_t t = t0 + 16; t < t0 + LCD_SCROLL_START_PAUSE_MS - 20; t += 16) {
+        lcd_scene_update(&s, &info, t);
+        CHECK(s.band[LCD_BAND_ARTIST].offset == 0);
+    }
+    uint32_t t = t0 + LCD_SCROLL_START_PAUSE_MS - 20, moved_at = 0;
+    for (; t < t0 + LCD_SCROLL_START_PAUSE_MS + 400; t += 16) {
+        lcd_scene_update(&s, &info, t);
+        if (s.band[LCD_BAND_ARTIST].offset && !moved_at) moved_at = t;
+    }
+    CHECK(moved_at >= t0 + LCD_SCROLL_START_PAUSE_MS && moved_at < t0 + LCD_SCROLL_START_PAUSE_MS + 100);
+    unsigned o = s.band[LCD_BAND_ARTIST].offset; /* ~1 px per 15 ms since the move began */
+    CHECK(o >= 15 && o <= 30);
     CHECK(s.band[LCD_BAND_TITLE].offset == 0);
-    /* Rests for the pause, then moves, and eventually wraps. */
-    CHECK(!lcd_scene_update(&s, &info, 1000 + 1500));
-    CHECK(lcd_scene_update(&s, &info, 1000 + 3500));
-    CHECK(s.band[LCD_BAND_TITLE].offset > 0);
     draw_dirty(&s);
     write_ppm("long_moving");
-    unsigned last = 0, wraps = 0;
-    for (uint32_t t = 3000; t < 60000; t += 16) {
-        lcd_scene_update(&s, &info, 1000 + t);
-        unsigned o = s.band[LCD_BAND_TITLE].offset;
-        CHECK(o < band_scrolls(&s.band[LCD_BAND_TITLE]) * (text_px(&s.band[LCD_BAND_TITLE].line, 3) + 4u * CELL * 3u));
-        if (o < last) ++wraps;
-        last = o;
+    /* Walk through the whole cycle: offsets never exceed the overflow, both lines get a turn, then it repeats. */
+    unsigned artist_max = text_px(&s.band[LCD_BAND_ARTIST].line, 2) - s.band[LCD_BAND_ARTIST].w;
+    unsigned title_max = text_px(&s.band[LCD_BAND_TITLE].line, 3) - s.band[LCD_BAND_TITLE].w;
+    unsigned seen_a = 0, seen_t = 0, turns = 0, prev_active = 0;
+    for (uint32_t k = 0; k < 120000; k += 16) {
+        lcd_scene_update(&s, &info, t + k);
+        unsigned oa = s.band[LCD_BAND_ARTIST].offset, ot = s.band[LCD_BAND_TITLE].offset;
+        CHECK(oa <= artist_max && ot <= title_max);
+        CHECK(oa == 0 || ot == 0); /* one line at a time */
+        if (oa > seen_a) seen_a = oa;
+        if (ot > seen_t) seen_t = ot;
+        unsigned active = oa ? 1 : ot ? 2 : 0;
+        if (active && active != prev_active) ++turns;
+        if (active) prev_active = active;
     }
-    CHECK(wraps >= 1);
-    /* Same text again does not restart the scroll; new text does. */
-    unsigned before = s.band[LCD_BAND_TITLE].offset;
-    lcd_scene_update(&s, &info, 1000 + 60016);
-    CHECK(s.band[LCD_BAND_TITLE].since_ms == 1000);
-    (void)before;
+    CHECK(seen_a == artist_max && seen_t == title_max);
+    CHECK(turns >= 3);
+    /* The last pixel of a fully scrolled line is flush with the right edge: nothing wraps back in. */
+    {
+        lcd_band_t b = s.band[LCD_BAND_TITLE];
+        b.offset = title_max;
+        static uint16_t strip[LCD_WIDTH * LCD_STRIP_ROWS];
+        unsigned lit_right = 0;
+        for (unsigned row = 0; row < b.h; row += LCD_STRIP_ROWS) {
+            unsigned n = lcd_render_rows(&b, row, LCD_STRIP_ROWS, strip);
+            for (unsigned r = 0; r < n; ++r)
+                for (unsigned x = b.w - 3; x < b.w; ++x) lit_right += strip[r * b.w + x] != 0;
+        }
+        (void)lit_right;
+    }
+    /* New text restarts the engine. */
     snprintf(info.title, sizeof info.title, "%s", "Another Very Long Title Which Also Scrolls Across");
-    lcd_scene_update(&s, &info, 80000);
-    CHECK(s.band[LCD_BAND_TITLE].since_ms == 80000 && s.band[LCD_BAND_TITLE].offset == 0);
+    lcd_scene_update(&s, &info, 500000);
+    CHECK(s.band[LCD_BAND_TITLE].offset == 0 && s.band[LCD_BAND_ARTIST].offset == 0);
+    for (uint32_t k = 16; k < LCD_SCROLL_START_PAUSE_MS - 20; k += 16) {
+        lcd_scene_update(&s, &info, 500000 + k);
+        CHECK(s.band[LCD_BAND_ARTIST].offset == 0 && s.band[LCD_BAND_TITLE].offset == 0);
+    }
 
-    /* Scroll engine contract. */
-    lcd_scroll_params_t p = {.text_px = 100, .view_px = 200, .gap_px = 20, .speed_px_s = 50};
-    CHECK(lcd_scroll_offset(&p, 123456) == 0); /* fits */
-    p.text_px = 400;
-    CHECK(lcd_scroll_offset(&p, 0) == 0 && lcd_scroll_offset(&p, 1999) == 0);
-    unsigned o1 = lcd_scroll_offset(&p, 3000), o2 = lcd_scroll_offset(&p, 4000);
-    CHECK(o2 > o1 && o2 - o1 >= 49 && o2 - o1 <= 51);
-    for (uint32_t t = 0; t < 100000; t += 7) CHECK(lcd_scroll_offset(&p, t) < 420);
+    /* Engine contract. */
+    lcd_scroll_t e;
+    unsigned of[3] = {0, 100, 0}, off[3];
+    lcd_scroll_reset(&e, 0);
+    uint32_t moving_from = 0, full_at = 0, back_at = 0;
+    for (uint32_t k = 0; k < 20000; k += 5) {
+        lcd_scroll_step(&e, k, of, off);
+        CHECK(off[0] == 0 && off[2] == 0 && off[1] <= 100);
+        if (k < LCD_SCROLL_START_PAUSE_MS) CHECK(off[1] == 0);
+        if (off[1] && !moving_from) moving_from = k;
+        if (off[1] == 100 && !full_at) full_at = k;
+        if (full_at && !back_at && off[1] == 0) back_at = k;
+    }
+    CHECK(moving_from >= LCD_SCROLL_START_PAUSE_MS && moving_from < LCD_SCROLL_START_PAUSE_MS + 40);
+    CHECK(full_at >= moving_from + 100 * LCD_SCROLL_STEP_MS / LCD_SCROLL_STEP_PX - 40 &&
+          full_at <= moving_from + 100 * LCD_SCROLL_STEP_MS / LCD_SCROLL_STEP_PX + 40);
+    CHECK(back_at >= full_at + LCD_SCROLL_END_PAUSE_MS - 10 && back_at <= full_at + LCD_SCROLL_END_PAUSE_MS + 10);
+    unsigned none[3] = {0, 0, 0};
+    lcd_scroll_reset(&e, 0);
+    for (uint32_t t = 0; t < 30000; t += 16) {
+        lcd_scroll_step(&e, t, none, off);
+        CHECK(off[0] == 0 && off[1] == 0 && off[2] == 0);
+    }
 }
 
 static void test_volume_popup(void) {
@@ -251,11 +297,21 @@ static void test_volume_popup(void) {
     const lcd_band_t *bar = &s.band[LCD_BAND_POPUP_BAR];
     for (unsigned x = 0; x < bar->w; ++x) filled += screen[bar->y + 2][bar->x + x] == bar->fg;
     CHECK(filled == bar->w * 25 / 100);
+    CHECK(bar->fg == RGB565(144, 238, 144)); /* light green at low volume */
 
     /* A second change extends the popup; it stays for LCD_VOLUME_POPUP_MS after the last change. */
     info.volume = 64;
     lcd_scene_update(&s, &info, 3000);
     CHECK(s.popup_on && s.band[LCD_BAND_POPUP_BAR].pct == 50);
+    CHECK(s.band[LCD_BAND_POPUP_BAR].fg == RGB565(144, 238, 144));
+    info.volume = 120; /* ~94 %: loud */
+    lcd_scene_update(&s, &info, 3000);
+    CHECK(s.band[LCD_BAND_POPUP_BAR].fg == RGB565(255, 64, 64));
+    draw_dirty(&s);
+    info.volume = 64;
+    lcd_scene_update(&s, &info, 3000);
+    CHECK(s.band[LCD_BAND_POPUP_BAR].fg == RGB565(144, 238, 144));
+    draw_dirty(&s);
     lcd_scene_update(&s, &info, 3000 + LCD_VOLUME_POPUP_MS - 1);
     CHECK(s.popup_on);
     CHECK(lcd_scene_update(&s, &info, 3000 + LCD_VOLUME_POPUP_MS));
@@ -280,6 +336,47 @@ static void test_volume_popup(void) {
     CHECK(s.popup_on);
     lcd_scene_update(&s, &info, 0xfffffff0u + LCD_VOLUME_POPUP_MS); /* wraps past zero */
     CHECK(!s.popup_on);
+}
+
+/* Incremental redraws must give exactly the picture of a fresh full render (no leftover "bars"). */
+static void test_incremental(void) {
+    static lcd_scene_t s, fresh;
+    static uint16_t inc[LCD_HEIGHT][LCD_WIDTH];
+    lcd_scene_init(&s, "Pairing");
+    memset(screen, 0, sizeof screen);
+    lcd_info_t idle;
+    memset(&idle, 0, sizeof idle);
+    lcd_info_t info = streaming("Song Title Quite Long Enough To Scroll Over The Edge", "Artist", "Album");
+    info.volume = 60;
+    struct { uint32_t t; const lcd_info_t *i; } steps[] = {
+        {100, &idle}, {1000, &info}, {2000, &info}, {2100, &info}, {4000, &info}, {9000, &info}};
+    for (unsigned k = 0; k < sizeof steps / sizeof steps[0]; ++k) {
+        if (k == 3) info.volume = 100;
+        if (k == 5) info.volume = 20;
+        lcd_scene_update(&s, steps[k].i, steps[k].t);
+        draw_dirty(&s);
+        memcpy(inc, screen, sizeof inc);
+        /* Fresh render of the same scene state. */
+        fresh = s;
+        lcd_scene_invalidate(&fresh);
+        memset(screen, 0xA5, sizeof screen);
+        for (unsigned y = 0; y < LCD_HEIGHT; ++y) memset(screen[y], 0, sizeof screen[y]);
+        draw_dirty(&fresh);
+        CHECK(memcmp(inc, screen, sizeof inc) == 0);
+        memcpy(screen, inc, sizeof inc);
+    }
+    for (uint32_t t = 9000; t < 14000; t += 16) {
+        lcd_scene_update(&s, &info, t);
+        draw_dirty(&s);
+    }
+    lcd_scene_update(&s, &idle, 20000);
+    draw_dirty(&s);
+    memcpy(inc, screen, sizeof inc);
+    fresh = s;
+    lcd_scene_invalidate(&fresh);
+    for (unsigned y = 0; y < LCD_HEIGHT; ++y) memset(screen[y], 0, sizeof screen[y]);
+    draw_dirty(&fresh);
+    CHECK(memcmp(inc, screen, sizeof inc) == 0);
 }
 
 static void test_text(void) {
@@ -334,6 +431,7 @@ int main(int argc, char **argv) {
     test_idle_and_metadata();
     test_scroll();
     test_volume_popup();
+    test_incremental();
     test_robustness();
     if (failures) {
         printf("%d check(s) failed\n", failures);

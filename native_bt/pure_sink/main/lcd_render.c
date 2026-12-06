@@ -7,7 +7,6 @@
 #include "lcd_scroll.h"
 
 #define CELL 6u            /* 5 pixel columns + 1 gap */
-#define GAP_CELLS 4u       /* blank cells between the end and the restart of scrolling text */
 #define ICON_PLAY 95u
 #define ICON_PAUSE 96u
 #define ICON_STOP 97u
@@ -20,8 +19,10 @@
 #define COLOR_TITLE RGB565(255, 255, 255)
 #define COLOR_ARTIST RGB565(205, 210, 222)
 #define COLOR_ALBUM RGB565(128, 134, 148)
-#define COLOR_CODEC RGB565(0, 200, 255)
-#define COLOR_VOLUME RGB565(255, 196, 48)
+#define COLOR_CODEC RGB565(255, 255, 255)
+#define COLOR_VOLUME RGB565(255, 255, 255)
+#define COLOR_BAR_OK RGB565(144, 238, 144)  /* light green */
+#define COLOR_BAR_HIGH RGB565(255, 64, 64)  /* red */
 #define COLOR_DIM RGB565(140, 146, 160)
 #define COLOR_TRACK RGB565(48, 52, 60)
 
@@ -200,24 +201,25 @@ typedef struct {
     uint8_t scale, align;
     bool scroll;
     uint16_t fg;
-    uint8_t speed_1x; /* scroll speed, pixels per second per unit of scale */
 } slot_t;
 
 #define MARGIN 8u
 #define CORNER_W 150u
 #define CORNER_H 16u /* 7 font rows x 2 + 2 */
 static const slot_t slots[LCD_BAND_COUNT] = {
-    [LCD_BAND_CODEC] = {MARGIN, 4, CORNER_W, CORNER_H, 2, LCD_ALIGN_LEFT, false, COLOR_CODEC, 0},
-    [LCD_BAND_VOLUME] = {LCD_WIDTH - MARGIN - CORNER_W, 4, CORNER_W, CORNER_H, 2, LCD_ALIGN_RIGHT, false, COLOR_VOLUME, 0},
-    [LCD_BAND_FORMAT] = {MARGIN, LCD_HEIGHT - 4 - CORNER_H, CORNER_W, CORNER_H, 2, LCD_ALIGN_LEFT, false, COLOR_DIM, 0},
+    [LCD_BAND_CODEC] = {MARGIN, 4, CORNER_W, CORNER_H, 2, LCD_ALIGN_LEFT, false, COLOR_CODEC},
+    [LCD_BAND_VOLUME] = {LCD_WIDTH - MARGIN - CORNER_W, 4, CORNER_W, CORNER_H, 2, LCD_ALIGN_RIGHT, false, COLOR_VOLUME},
+    [LCD_BAND_FORMAT] = {MARGIN, LCD_HEIGHT - 4 - CORNER_H, CORNER_W, CORNER_H, 2, LCD_ALIGN_LEFT, false, COLOR_DIM},
     [LCD_BAND_STATE] = {LCD_WIDTH - MARGIN - CORNER_W, LCD_HEIGHT - 4 - CORNER_H, CORNER_W, CORNER_H, 2, LCD_ALIGN_RIGHT, false,
-                        COLOR_DIM, 0},
-    [LCD_BAND_TITLE] = {MARGIN, 50, LCD_WIDTH - 2 * MARGIN, 24, 3, LCD_ALIGN_CENTER, true, COLOR_TITLE, 20},
-    [LCD_BAND_ARTIST] = {MARGIN, 84, LCD_WIDTH - 2 * MARGIN, 16, 2, LCD_ALIGN_CENTER, true, COLOR_ARTIST, 24},
-    [LCD_BAND_ALBUM] = {MARGIN, 106, LCD_WIDTH - 2 * MARGIN, 16, 2, LCD_ALIGN_CENTER, true, COLOR_ALBUM, 24},
-    [LCD_BAND_POPUP] = {MARGIN, 60, LCD_WIDTH - 2 * MARGIN, 32, 4, LCD_ALIGN_CENTER, false, COLOR_TITLE, 0},
-    [LCD_BAND_POPUP_BAR] = {60, 104, 200, 8, 0, LCD_ALIGN_LEFT, false, COLOR_VOLUME, 0},
+                        COLOR_DIM},
+    [LCD_BAND_TITLE] = {MARGIN, 50, LCD_WIDTH - 2 * MARGIN, 24, 3, LCD_ALIGN_CENTER, true, COLOR_TITLE},
+    [LCD_BAND_ARTIST] = {MARGIN, 84, LCD_WIDTH - 2 * MARGIN, 16, 2, LCD_ALIGN_CENTER, true, COLOR_ARTIST},
+    [LCD_BAND_ALBUM] = {MARGIN, 106, LCD_WIDTH - 2 * MARGIN, 16, 2, LCD_ALIGN_CENTER, true, COLOR_ALBUM},
+    [LCD_BAND_POPUP] = {MARGIN, 60, LCD_WIDTH - 2 * MARGIN, 32, 4, LCD_ALIGN_CENTER, false, COLOR_TITLE},
+    [LCD_BAND_POPUP_BAR] = {60, 104, 200, 8, 0, LCD_ALIGN_LEFT, false, COLOR_BAR_OK},
 };
+/* The scrolling lines take turns in this order (the order of the original sketch). */
+static const uint8_t scroll_band[LCD_SCROLL_LINES] = {LCD_BAND_ARTIST, LCD_BAND_TITLE, LCD_BAND_ALBUM};
 
 /* ---------------------------------------------------------------- status */
 static void rate_text(char *out, size_t size, uint32_t rate) {
@@ -268,6 +270,7 @@ void lcd_scene_init(lcd_scene_t *s, const char *device_name) {
         s->drawn[i] = s->band[i];
         s->drawn_valid[i] = true; /* the display task clears the whole screen once at start-up */
     }
+    lcd_scroll_reset(&s->scroll, 0);
 }
 
 static void band_empty(lcd_scene_t *s, unsigned id) {
@@ -279,7 +282,7 @@ static void band_empty(lcd_scene_t *s, unsigned id) {
 }
 
 /* Show text in a band; the scroll clock restarts whenever the text changes. */
-static void band_text(lcd_scene_t *s, unsigned id, const char *text, const uint8_t *icon, uint32_t now_ms) {
+static void band_text(lcd_scene_t *s, unsigned id, const char *text, const uint8_t *icon) {
     lcd_band_t *b = &s->band[id];
     lcd_line_t next;
     memset(&next, 0, sizeof next);
@@ -295,8 +298,9 @@ static void band_text(lcd_scene_t *s, unsigned id, const char *text, const uint8
     if (b->kind != LCD_BAND_TEXT || !line_equal(&b->line, &next)) {
         b->kind = LCD_BAND_TEXT;
         b->line = next;
-        b->since_ms = now_ms;
         b->offset = 0;
+        for (unsigned i = 0; i < LCD_SCROLL_LINES; ++i)
+            if (scroll_band[i] == id) s->scroll_reset = true; /* new text: scroll from the start */
     }
 }
 
@@ -304,30 +308,28 @@ static void band_bar(lcd_scene_t *s, unsigned id, unsigned pct) {
     lcd_band_t *b = &s->band[id];
     b->kind = LCD_BAND_BAR;
     b->pct = (uint8_t)(pct > 100u ? 100u : pct);
+    b->fg = pct >= LCD_VOLUME_HIGH_PCT ? COLOR_BAR_HIGH : COLOR_BAR_OK;
     b->line.n = 0;
     b->offset = 0;
 }
 
 static bool band_differs(const lcd_band_t *a, const lcd_band_t *b) {
-    return a->kind != b->kind || a->pct != b->pct || a->offset != b->offset || !line_equal(&a->line, &b->line);
+    return a->kind != b->kind || a->pct != b->pct || a->fg != b->fg || a->offset != b->offset ||
+           !line_equal(&a->line, &b->line);
 }
 
 static bool band_scrolls(const lcd_band_t *b) {
     return b->kind == LCD_BAND_TEXT && b->scroll && text_px(&b->line, b->scale) > b->w;
 }
 
-static void band_advance_scroll(lcd_band_t *b, unsigned id, uint32_t now_ms) {
-    if (!band_scrolls(b)) {
-        b->offset = 0;
-        return;
-    }
-    const lcd_scroll_params_t p = {
-        .text_px = text_px(&b->line, b->scale),
-        .view_px = b->w,
-        .gap_px = GAP_CELLS * CELL * b->scale,
-        .speed_px_s = slots[id].speed_1x * b->scale,
-    };
-    b->offset = lcd_scroll_offset(&p, now_ms - b->since_ms);
+/* How far a line is wider than its box (0 if it fits or does not scroll). */
+static unsigned band_overflow(const lcd_band_t *b) {
+    if (!band_scrolls(b)) return 0;
+    return text_px(&b->line, b->scale) - b->w;
+}
+
+static bool rects_overlap(const lcd_band_t *a, const lcd_band_t *b) {
+    return a->x < b->x + b->w && b->x < a->x + a->w && a->y < b->y + b->h && b->y < a->y + a->h;
 }
 
 bool lcd_scene_update(lcd_scene_t *s, const lcd_info_t *info, uint32_t now_ms) {
@@ -356,25 +358,25 @@ bool lcd_scene_update(lcd_scene_t *s, const lcd_info_t *info, uint32_t now_ms) {
         band_empty(s, LCD_BAND_STATE);
     } else {
         const char *codec = info->codec[0] && strcmp(info->codec, "none") != 0 ? info->codec : "Connected";
-        band_text(s, LCD_BAND_CODEC, codec, NULL, now_ms);
+        band_text(s, LCD_BAND_CODEC, codec, NULL);
         snprintf(buf, sizeof buf, "Vol %u%%", volume_pct(info->volume));
-        band_text(s, LCD_BAND_VOLUME, buf, NULL, now_ms);
+        band_text(s, LCD_BAND_VOLUME, buf, NULL);
         if (info->rate && info->sample_bytes) {
             char rate[16];
             rate_text(rate, sizeof rate, info->rate);
             snprintf(buf, sizeof buf, "%s/%u", rate, (unsigned)info->sample_bytes * 8u);
-            band_text(s, LCD_BAND_FORMAT, buf, NULL, now_ms);
+            band_text(s, LCD_BAND_FORMAT, buf, NULL);
         } else {
             band_empty(s, LCD_BAND_FORMAT);
         }
         const uint8_t icon = icon_for(info);
-        band_text(s, LCD_BAND_STATE, state_text(info), &icon, now_ms);
+        band_text(s, LCD_BAND_STATE, state_text(info), &icon);
     }
 
     /* center: volume popup, or title / artist / album */
     if (s->popup_on) {
         snprintf(buf, sizeof buf, "Volume  %u%%", volume_pct(info->volume));
-        band_text(s, LCD_BAND_POPUP, buf, NULL, now_ms);
+        band_text(s, LCD_BAND_POPUP, buf, NULL);
         band_bar(s, LCD_BAND_POPUP_BAR, volume_pct(info->volume));
         band_empty(s, LCD_BAND_TITLE);
         band_empty(s, LCD_BAND_ARTIST);
@@ -395,23 +397,45 @@ bool lcd_scene_update(lcd_scene_t *s, const lcd_info_t *info, uint32_t now_ms) {
             artist = info->artist;
             album = info->album;
         }
-        band_text(s, LCD_BAND_TITLE, title, NULL, now_ms);
-        band_text(s, LCD_BAND_ARTIST, artist, NULL, now_ms);
-        band_text(s, LCD_BAND_ALBUM, album, NULL, now_ms);
+        band_text(s, LCD_BAND_TITLE, title, NULL);
+        band_text(s, LCD_BAND_ARTIST, artist, NULL);
+        band_text(s, LCD_BAND_ALBUM, album, NULL);
         band_empty(s, LCD_BAND_POPUP);
         band_empty(s, LCD_BAND_POPUP_BAR);
     }
 
-    bool dirty = false;
-    for (unsigned i = 0; i < LCD_BAND_COUNT; ++i) {
-        band_advance_scroll(&s->band[i], i, now_ms);
-        dirty |= lcd_scene_band_dirty(s, i);
+    /* Scrolling: the engine decides which line moves and how far. */
+    if (s->scroll_reset) {
+        lcd_scroll_reset(&s->scroll, now_ms);
+        s->scroll_reset = false;
     }
+    unsigned overflow[LCD_SCROLL_LINES], offset[LCD_SCROLL_LINES];
+    for (unsigned i = 0; i < LCD_SCROLL_LINES; ++i) overflow[i] = band_overflow(&s->band[scroll_band[i]]);
+    lcd_scroll_step(&s->scroll, now_ms, overflow, offset);
+    for (unsigned i = 0; i < LCD_SCROLL_LINES; ++i) s->band[scroll_band[i]].offset = offset[i];
+
+    /* A cleared band blanks its whole rectangle, so whatever overlaps it has to be drawn again afterwards. */
+    for (unsigned i = 0; i < LCD_BAND_COUNT; ++i) {
+        if (s->band[i].kind != LCD_BAND_EMPTY || !lcd_scene_band_dirty(s, i)) continue;
+        for (unsigned j = 0; j < LCD_BAND_COUNT; ++j)
+            if (j != i && s->band[j].kind != LCD_BAND_EMPTY && rects_overlap(&s->band[i], &s->band[j]))
+                s->drawn_valid[j] = false;
+    }
+    bool dirty = false;
+    for (unsigned i = 0; i < LCD_BAND_COUNT; ++i) dirty |= lcd_scene_band_dirty(s, i);
     return dirty;
 }
 
 bool lcd_scene_band_dirty(const lcd_scene_t *s, unsigned band) {
     return band < LCD_BAND_COUNT && (!s->drawn_valid[band] || band_differs(&s->band[band], &s->drawn[band]));
+}
+
+unsigned lcd_scene_next_dirty(const lcd_scene_t *s) {
+    for (unsigned i = 0; i < LCD_BAND_COUNT; ++i)
+        if (s->band[i].kind == LCD_BAND_EMPTY && lcd_scene_band_dirty(s, i)) return i;
+    for (unsigned i = 0; i < LCD_BAND_COUNT; ++i)
+        if (lcd_scene_band_dirty(s, i)) return i;
+    return LCD_BAND_COUNT;
 }
 
 void lcd_scene_band_done(lcd_scene_t *s, unsigned band) {
@@ -455,11 +479,14 @@ unsigned lcd_render_rows(const lcd_band_t *b, unsigned row0, unsigned rows, uint
     const bool scrolling = b->scroll && width > w;
     unsigned start = 0;
     if (!scrolling && width < w) start = b->align == LCD_ALIGN_CENTER ? (w - width) / 2u : b->align == LCD_ALIGN_RIGHT ? w - width : 0u;
-    const unsigned cycle = total + GAP_CELLS * cell;
     for (unsigned x = 0; x < w; ++x) {
         unsigned v;
         if (scrolling) {
-            v = (x + b->offset) % cycle;
+            v = x + b->offset; /* left aligned, moved left; no wrap-around */
+            if (v >= total) {
+                cols[x] = 0;
+                continue;
+            }
         } else {
             if (x < start) {
                 cols[x] = 0;

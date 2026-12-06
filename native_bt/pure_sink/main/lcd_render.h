@@ -23,10 +23,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "lcd_scroll.h"
+
 #define LCD_WIDTH 320u
 #define LCD_HEIGHT 170u
 #define LCD_STRIP_ROWS 8u /* rows rendered and sent per SPI transfer: LCD_WIDTH * LCD_STRIP_ROWS * 2 bytes */
 #define LCD_VOLUME_POPUP_MS 1500u
+#ifndef LCD_VOLUME_HIGH_PCT
+#define LCD_VOLUME_HIGH_PCT 80u /* the popup bar turns red from this volume on */
+#endif
 
 #define LCD_TEXT_BYTES 96u /* same as SINK_AVRCP_TEXT_BYTES: title/artist/album arrive as UTF-8 */
 #define LCD_CODEC_BYTES 16u
@@ -76,7 +81,6 @@ typedef struct {
     uint8_t pct;         /* bar fill, 0..100 */
     bool scroll;         /* this band may scroll when its text is wider than the box */
     unsigned offset;     /* current scroll offset in pixels (0 if the text fits) */
-    uint32_t since_ms;   /* when the text appeared: the scroll engine's clock */
     lcd_line_t line;
 } lcd_band_t;
 
@@ -85,6 +89,8 @@ typedef struct {
     lcd_band_t drawn[LCD_BAND_COUNT]; /* what was last drawn */
     bool drawn_valid[LCD_BAND_COUNT];
     char name[LCD_NAME_CHARS + 1];
+    lcd_scroll_t scroll; /* turn-taking of the scrolling lines, see lcd_scroll.h */
+    bool scroll_reset;   /* the text of a scrolling line changed: start the scroll over */
     bool popup_on, vol_valid;
     uint8_t last_volume;
     uint32_t popup_until_ms;
@@ -95,6 +101,10 @@ void lcd_scene_init(lcd_scene_t *scene, const char *device_name);
  * Returns true if at least one band needs to be redrawn. */
 bool lcd_scene_update(lcd_scene_t *scene, const lcd_info_t *info, uint32_t now_ms);
 bool lcd_scene_band_dirty(const lcd_scene_t *scene, unsigned band);
+/* The next band to draw, or LCD_BAND_COUNT when the screen is up to date. Cleared bands come first: they blank a
+ * rectangle that can overlap a neighbour (the volume popup sits over the artist line), so what is drawn on top
+ * of it must come after. Draw the band, then lcd_scene_band_done(). */
+unsigned lcd_scene_next_dirty(const lcd_scene_t *scene);
 /* Record that the band was drawn as it is now. */
 void lcd_scene_band_done(lcd_scene_t *scene, unsigned band);
 /* Force every band to be redrawn (after the panel was re-initialized). */
