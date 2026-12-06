@@ -1,10 +1,12 @@
 /* ST7789 driver and display task: see lcd_display.h. Layout and text are in lcd_render.c. */
 #include "lcd_display.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "driver/gpio.h"
+#include "driver/ledc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_private/esp_clk.h"
@@ -126,7 +128,21 @@ static void clear_screen(void) {
 
 static void delay_ms(unsigned ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
 
-static void backlight(bool on) { gpio_set_level(PIN_LCD_BLK, on ? 1 : 0); }
+/* Backlight by LEDC PWM (the pin is handed over to it in hardware_init). */
+#define BL_RES_BITS 8
+#define BL_MAX ((1u << BL_RES_BITS) - 1u)
+static const uint8_t brightness_pct[] = {LCD_BRIGHTNESS_PCT_1, LCD_BRIGHTNESS_PCT_2, LCD_BRIGHTNESS_PCT_3};
+static _Atomic uint8_t brightness_level;
+static bool backlight_ready;
+
+static void backlight_apply(bool on, unsigned level) {
+    if (!backlight_ready) return;
+    unsigned pct = brightness_pct[level % (sizeof brightness_pct / sizeof brightness_pct[0])];
+    unsigned duty = on ? (BL_MAX * pct + 50u) / 100u : 0u;
+    (void)ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, duty);
+    (void)ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+static void backlight(bool on) { backlight_apply(on, atomic_load(&brightness_level)); }
 
 static void panel_init(void) {
     /* Landscape: MV swaps rows and columns. 0x60 = MV|MX, 0xA0 = MV|MY is the same picture rotated by 180 degrees. */
@@ -174,6 +190,18 @@ static bool hardware_init(void) {
     cs(1);
     dc(0);
     gpio_set_level(PIN_LCD_RST, 1);
+    const ledc_timer_config_t timer = {.speed_mode = LEDC_LOW_SPEED_MODE,
+                                       .duty_resolution = (ledc_timer_bit_t)BL_RES_BITS,
+                                       .timer_num = LEDC_TIMER_0,
+                                       .freq_hz = 5000,
+                                       .clk_cfg = LEDC_AUTO_CLK};
+    const ledc_channel_config_t channel = {.gpio_num = PIN_LCD_BLK,
+                                           .speed_mode = LEDC_LOW_SPEED_MODE,
+                                           .channel = LEDC_CHANNEL_0,
+                                           .timer_sel = LEDC_TIMER_0,
+                                           .duty = 0};
+    if (ledc_timer_config(&timer) != ESP_OK || ledc_channel_config(&channel) != ESP_OK) return false;
+    backlight_ready = true;
     backlight(false); /* stays dark until the first picture is in RAM */
 
     /* SPI3 as a write-only master: SCLK and MOSI through the GPIO matrix, CS/DC by hand. */
@@ -228,6 +256,7 @@ static void display_task(void *unused) {
     static lcd_info_t info;
     uint32_t seen_rev = 0, idle_since = 0, last_full = 0;
     bool ready = false, on = false, idle_timing = false;
+    uint8_t shown_level = 0;
 
     lcd_scene_init(&scene, device_name);
     info.play_status = LCD_PLAY_UNKNOWN;
@@ -281,6 +310,11 @@ static void display_task(void *unused) {
             write_cmd(want_on ? 0x29 : 0x28, NULL, 0); /* display on / off */
             backlight(want_on);
             on = want_on;
+            shown_level = atomic_load(&brightness_level);
+        } else if (on && shown_level != atomic_load(&brightness_level)) {
+            shown_level = atomic_load(&brightness_level);
+            backlight(true);
+            ESP_LOGI(TAG, "brightness %u%%", (unsigned)brightness_pct[shown_level % (sizeof brightness_pct / sizeof brightness_pct[0])]);
         }
         if (want_on && lcd_scene_animating(&scene)) {
             /* A plain delay, not a notification wait: the display must always leave the CPU to the idle task. */
@@ -300,6 +334,13 @@ bool lcd_display_init(const char *name) {
         return false;
     }
     return true;
+}
+
+void lcd_display_cycle_brightness(void) {
+    if (!task) return;
+    const uint8_t n = (uint8_t)(sizeof brightness_pct / sizeof brightness_pct[0]);
+    atomic_store(&brightness_level, (uint8_t)((atomic_load(&brightness_level) + 1u) % n));
+    xTaskNotifyGive(task);
 }
 
 void lcd_display_publish(const lcd_info_t *info) {

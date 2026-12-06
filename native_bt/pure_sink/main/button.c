@@ -1,4 +1,5 @@
-/* BOOT button: short press (<1.5 s) = play/pause, hold 3 s = pairing mode.
+/* BOOT button: short press (<1.5 s) = play/pause, hold 1.5-3 s and release = display brightness,
+ * hold 3 s = pairing mode.
  * The ISR (installed without ESP_INTR_FLAG_IRAM, so it lives in flash and
  * needs no IRAM_ATTR) only sets a flag and notifies the owner. */
 #include "button.h"
@@ -58,7 +59,8 @@ button_event_t button_poll(uint32_t now) {
         settling = false;
         bool down = gpio_get_level(BUTTON_GPIO) == 0;
         if (!down) {
-            if (state == PRESSED && !long_fired && now - pressed_at < SHORT_MAX_MS) result = BUTTON_SHORT;
+            if (state == PRESSED && !long_fired)
+                result = now - pressed_at < SHORT_MAX_MS ? BUTTON_SHORT : BUTTON_MEDIUM; /* released between 1.5 s and 3 s */
             state = RELEASED;
         } else if (state == RELEASED) {
             state = PRESSED;

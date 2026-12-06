@@ -29,6 +29,9 @@
 #define LCD_HEIGHT 170u
 #define LCD_STRIP_ROWS 8u /* rows rendered and sent per SPI transfer: LCD_WIDTH * LCD_STRIP_ROWS * 2 bytes */
 #define LCD_VOLUME_POPUP_MS 1500u
+#ifndef LCD_PAIRING_DOT_MS
+#define LCD_PAIRING_DOT_MS 400u /* the "Pairing..." dots add one every this long */
+#endif
 #ifndef LCD_VOLUME_HIGH_PCT
 #define LCD_VOLUME_HIGH_PCT 80u /* the popup bar turns red from this volume on */
 #endif
@@ -92,6 +95,7 @@ typedef struct {
     lcd_scroll_t scroll; /* turn-taking of the scrolling lines, see lcd_scroll.h */
     bool scroll_reset;   /* the text of a scrolling line changed: start the scroll over */
     bool popup_on, vol_valid;
+    bool idle;           /* no phone: the pairing dots are counting */
     uint8_t last_volume;
     uint32_t popup_until_ms;
 } lcd_scene_t;

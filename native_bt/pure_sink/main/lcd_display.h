@@ -34,6 +34,15 @@
 #ifndef LCD_IDLE_OFF_MS
 #define LCD_IDLE_OFF_MS 300000u /* backlight off after this long without a phone; 0 = never */
 #endif
+#ifndef LCD_BRIGHTNESS_PCT_1
+#define LCD_BRIGHTNESS_PCT_1 100u /* the BOOT button steps through these backlight levels (1.5-3 s hold) */
+#endif
+#ifndef LCD_BRIGHTNESS_PCT_2
+#define LCD_BRIGHTNESS_PCT_2 45u
+#endif
+#ifndef LCD_BRIGHTNESS_PCT_3
+#define LCD_BRIGHTNESS_PCT_3 12u
+#endif
 #define LCD_TASK_PRIORITY 1 /* below the decoder (19): the display only uses spare time */
 #define LCD_TASK_CORE 0
 #define LCD_TASK_STACK 4096u
@@ -43,6 +52,8 @@
 bool lcd_display_init(const char *device_name);
 /* Any task, nonblocking (a few microseconds): copy the new state for the display task and wake it. */
 void lcd_display_publish(const lcd_info_t *info);
+/* Any task: next backlight level (wraps around). */
+void lcd_display_cycle_brightness(void);
 /* For stack-usage logging. NULL before init. */
 TaskHandle_t lcd_display_task(void);
 #endif

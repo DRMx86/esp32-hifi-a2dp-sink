@@ -64,7 +64,7 @@ them overlaps the I2S pins, the status LED (GPIO22) or the BOOT button (GPIO0). 
 functions ever share a GPIO. See the [LCD section](native_bt/pure_sink/README.md#lcd-display-ideaspark-board).
 
 * Any original ESP32 module with 4 MB flash (no PSRAM needed).
-* BOOT button (GPIO0): short press = play/pause, hold 3 s = pairing mode for 120 s.
+* BOOT button (GPIO0): short press = play/pause, hold 1.5-3 s and release = display brightness, hold 3 s = pairing mode for 120 s.
 * The speaker shows up as **BDK SPEAKER**. Up to 8 devices are remembered; bonded devices reconnect on their own.
 
 ## Build and flash

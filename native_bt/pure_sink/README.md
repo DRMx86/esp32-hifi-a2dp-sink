@@ -61,7 +61,7 @@ phone ──BR/EDR──> ESP32 controller (VHCI, core 1)
 * **Pairing**: discoverable whenever no phone holds an encrypted link; always
   connectable so bonded phones reconnect. New pairing is accepted while no
   other phone is connected. Up to 8 bonds; the 9th replaces the oldest slot.
-* **Button (GPIO0/BOOT)**: short press = AVRCP play/pause; hold 3 s = pairing
+* **Button (GPIO0/BOOT)**: short press = AVRCP play/pause; hold 1.5-3 s and release = display brightness (3 levels); hold 3 s = pairing
   mode for 120 s (disconnects the current phone and stays discoverable).
 
 ## Files
@@ -156,6 +156,7 @@ Options (`-D` in `main/CMakeLists.txt`):
 | `LCD_BGR` | 0 | 1 if red and blue are swapped |
 | `LCD_Y_OFFSET` | 35 | position of the 170-pixel side in the controller's RAM |
 | `LCD_SPI_HZ` | 40000000 | lower it if the picture shows noise |
+| `LCD_BRIGHTNESS_PCT_1/2/3` | 100 / 45 / 12 | backlight levels the BOOT button steps through |
 | `LCD_IDLE_OFF_MS` | 300000 | backlight off without a phone (0 = never) |
 | `LCD_VOLUME_HIGH_PCT` | 80 | the volume popup bar turns from light green to red from this level |
 
@@ -167,6 +168,8 @@ The SPI is driven through ESP-IDF's SPI HAL with the CPU filling the 64-byte FIF
 and DMA: that driver puts about 2 KB of ISR code into IRAM, and this firmware's IRAM is already full to within a few
 bytes. The HAL runs from flash; sending a 5 KB strip costs about 1.5 ms of CPU in the priority-1 display task, which
 sleeps between frames so the idle task always runs.
+
+**BOOT button.** Short press = play/pause, hold 1.5 to 3 s and release = next display brightness (100 % → 45 % → 12 % → 100 %, backlight by PWM), hold 3 s = pairing mode. Without a phone the screen shows the device name and an animated `Pairing...`; while the phone changes the volume only the big volume and its bar are shown.
 
 **Scrolling engine.** Ported from the `OLED_ESP32S3_PICOW_SSD1306` sketch and kept in `main/lcd_scroll.c`
 (`lcd_scroll_step()`): artist, title and album take turns (in that order). A line that fits is skipped at once; a

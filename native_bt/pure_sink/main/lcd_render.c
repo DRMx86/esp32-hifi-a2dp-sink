@@ -349,9 +349,10 @@ bool lcd_scene_update(lcd_scene_t *s, const lcd_info_t *info, uint32_t now_ms) {
 
     char buf[48];
     const bool idle = info->link == LCD_LINK_IDLE;
+    s->idle = idle;
 
-    /* corners */
-    if (idle) {
+    /* corners (the volume popup is the only thing on the screen while it shows) */
+    if (idle || s->popup_on) {
         band_empty(s, LCD_BAND_CODEC);
         band_empty(s, LCD_BAND_VOLUME);
         band_empty(s, LCD_BAND_FORMAT);
@@ -386,7 +387,9 @@ bool lcd_scene_update(lcd_scene_t *s, const lcd_info_t *info, uint32_t now_ms) {
         const char *title, *artist, *album;
         if (idle) {
             title = s->name;
-            artist = info->pairing ? "Pairing mode..." : "Waiting for phone";
+            /* "Pairing" and 0..3 dots, padded with spaces so the word does not shift while the dots count up. */
+            static const char *const dots[4] = {"Pairing   ", "Pairing.  ", "Pairing.. ", "Pairing..."};
+            artist = dots[(now_ms / LCD_PAIRING_DOT_MS) % 4u];
             album = "";
         } else if (!has_meta) {
             title = info->link == LCD_LINK_STREAMING ? "Streaming" : "Connected";
@@ -447,7 +450,7 @@ void lcd_scene_band_done(lcd_scene_t *s, unsigned band) {
 void lcd_scene_invalidate(lcd_scene_t *s) { memset(s->drawn_valid, 0, sizeof s->drawn_valid); }
 
 bool lcd_scene_animating(const lcd_scene_t *s) {
-    if (s->popup_on) return true;
+    if (s->popup_on || s->idle) return true;
     for (unsigned i = 0; i < LCD_BAND_COUNT; ++i)
         if (band_scrolls(&s->band[i])) return true;
     return false;

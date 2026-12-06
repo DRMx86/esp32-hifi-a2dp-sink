@@ -142,12 +142,25 @@ static void test_idle_and_metadata(void) {
     write_ppm("idle");
     CHECK(s.band[LCD_BAND_TITLE].kind == LCD_BAND_TEXT);
     CHECK(s.band[LCD_BAND_CODEC].kind == LCD_BAND_EMPTY && s.band[LCD_BAND_VOLUME].kind == LCD_BAND_EMPTY);
-    CHECK(!lcd_scene_animating(&s));
-    CHECK(!lcd_scene_update(&s, &idle, 5000)); /* nothing changes -> nothing to draw */
-    idle.pairing = true;
-    CHECK(lcd_scene_update(&s, &idle, 5100));
-    draw_dirty(&s);
+    /* "Pairing" with dots that count 0..3 and wrap; the word itself never moves. */
+    CHECK(lcd_scene_animating(&s));
+    unsigned dots_seen[4] = {0}, first_l = 0;
+    for (unsigned k = 0; k < 8; ++k) {
+        lcd_scene_update(&s, &idle, 100 + k * LCD_PAIRING_DOT_MS);
+        draw_dirty(&s);
+        const lcd_line_t *ln = &s.band[LCD_BAND_ARTIST].line;
+        CHECK(ln->n == 10);
+        unsigned l2, r2;
+        lit_span(&s.band[LCD_BAND_ARTIST], &l2, &r2);
+        if (k == 0) first_l = l2;
+        CHECK(l2 == first_l); /* left edge fixed */
+        ++dots_seen[(100 + k * LCD_PAIRING_DOT_MS) / LCD_PAIRING_DOT_MS % 4];
+    }
+    CHECK(dots_seen[0] == 2 && dots_seen[1] == 2 && dots_seen[2] == 2 && dots_seen[3] == 2);
     write_ppm("pairing");
+    CHECK(!lcd_scene_update(&s, &idle, 100 + 7 * LCD_PAIRING_DOT_MS + 10)); /* same dots: nothing to draw */
+    idle.pairing = true; /* pairing window looks the same as waiting */
+    CHECK(!lcd_scene_update(&s, &idle, 100 + 7 * LCD_PAIRING_DOT_MS + 20));
 
     /* Short text: all three lines are centered, corners show codec, volume, format and state. */
     lcd_info_t info = streaming("Short Song", "The Artist", "The Album");
@@ -283,7 +296,9 @@ static void test_volume_popup(void) {
           s.band[LCD_BAND_ALBUM].kind == LCD_BAND_EMPTY);
     CHECK(s.band[LCD_BAND_POPUP].kind == LCD_BAND_TEXT && s.band[LCD_BAND_POPUP_BAR].kind == LCD_BAND_BAR);
     CHECK(s.band[LCD_BAND_POPUP_BAR].pct == 25);
-    CHECK(s.band[LCD_BAND_VOLUME].kind == LCD_BAND_TEXT); /* corner shows the new level too */
+    /* Only the big volume is on screen: no corners. */
+    CHECK(s.band[LCD_BAND_CODEC].kind == LCD_BAND_EMPTY && s.band[LCD_BAND_VOLUME].kind == LCD_BAND_EMPTY &&
+          s.band[LCD_BAND_FORMAT].kind == LCD_BAND_EMPTY && s.band[LCD_BAND_STATE].kind == LCD_BAND_EMPTY);
     CHECK(lcd_scene_animating(&s));
     draw_dirty(&s);
     write_ppm("volume_popup");
