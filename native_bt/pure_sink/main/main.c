@@ -1,4 +1,4 @@
-/* BDK SPEAKER - pure A2DP playback sink on the in-house native_bt host.
+/* HiFi DM32 - pure A2DP playback sink on the in-house native_bt host.
  *
  * Bluetooth Classic only (the ESP32 controller runs in dual mode because the
  * host's controller bring-up requires it, but nothing LE is enabled: no

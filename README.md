@@ -63,10 +63,22 @@ them overlaps the I2S pins, the status LED (GPIO22) or the BOOT button (GPIO0). 
 [`native_bt/pure_sink/main/board_pins.h`](native_bt/pure_sink/main/board_pins.h), which fails the build if two
 functions ever share a GPIO. See the [LCD section](native_bt/pure_sink/README.md#lcd-display-ideaspark-board).
 
+![Wiring: ideaspark ESP32, PCM5102A, buttons and LED](docs/img/pinout.svg)
+
+The display (rendered by the same code the firmware runs, as pictures):
+
+| Now playing | Long text scrolls | Pairing |
+|---|---|---|
+| ![now playing](docs/img/lcd-now-playing.png) | ![scrolling](docs/img/lcd-scrolling.png) | ![pairing](docs/img/lcd-pairing.png) |
+
+| Volume change | High volume |
+|---|---|
+| ![volume](docs/img/lcd-volume.png) | ![high volume](docs/img/lcd-volume-high.png) |
+
 * Any original ESP32 module with 4 MB flash (no PSRAM needed).
 * BOOT button (GPIO0): short press = play/pause, hold 3 s = pairing mode for 120 s.
 * Brightness button (GPIO13 to GND): each press steps the display backlight; the level is kept across power cycles.
-* The speaker shows up as **BDK SPEAKER**. Up to 8 devices are remembered; bonded devices reconnect on their own.
+* The speaker shows up as **HiFi DM32**. Up to 8 devices are remembered; bonded devices reconnect on their own.
 
 ## Build and flash
 

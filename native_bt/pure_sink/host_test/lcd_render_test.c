@@ -141,7 +141,7 @@ static lcd_info_t streaming(const char *title, const char *artist, const char *a
 
 static void test_idle_and_metadata(void) {
     static lcd_scene_t s;
-    lcd_scene_init(&s, "BDK SPEAKER");
+    lcd_scene_init(&s, "HiFi DM32");
     memset(screen, 0, sizeof screen);
     lcd_info_t idle;
     memset(&idle, 0, sizeof idle);
@@ -332,6 +332,7 @@ static void test_volume_popup(void) {
     lcd_scene_update(&s, &info, 3000);
     CHECK(s.band[LCD_BAND_POPUP_BAR].fg == RGB565(255, 64, 64));
     draw_dirty(&s);
+    write_ppm("volume_popup_high");
     info.volume = 64;
     lcd_scene_update(&s, &info, 3000);
     CHECK(s.band[LCD_BAND_POPUP_BAR].fg == RGB565(144, 238, 144));

@@ -1,4 +1,4 @@
-# pure_sink — BDK SPEAKER pure playback firmware
+# pure_sink — HiFi DM32 pure playback firmware
 
 A minimal Bluetooth Classic A2DP speaker for the original ESP32 (4 MB flash, no
 PSRAM, PCM5102A DAC) built on the in-house `native_bt` host stack. It only
@@ -12,7 +12,7 @@ phone ──BR/EDR──> ESP32 controller (VHCI, core 1)
                      ▼
           host owner task (app_main, core 1, prio 20)  ── single event loop
           ├─ native_bt runtime: HCI, ACL, L2CAP, HCI flow control
-          ├─ GAP: "BDK SPEAKER", CoD 0x240414, discoverable/connectable
+          ├─ GAP: "HiFi DM32", CoD 0x240414, discoverable/connectable
           ├─ Classic security: SSP just works, link keys in NVS ("native_bonds")
           ├─ SDP server: A2DP Sink + AVRCP CT/TG records
           ├─ AVRCP: passthrough keys, absolute volume (target), metadata/play status
@@ -133,10 +133,18 @@ screen shows:
 
 * **center**: song title (large), artist and album. Every line is centered; a line that is too wide scrolls instead.
 * **corners**: codec (top left), volume (top right), sample rate / bit depth (bottom left), play state (bottom right).
-* **volume popup**: when the phone changes the volume, "Volume  25%" and a bar replace the metadata for 1.5 s, then
-  the metadata comes back.
-* no phone: device name and "Waiting for phone" / "Pairing mode...". The backlight is switched off after 5 minutes
-  without a phone and on again when one connects.
+* **volume popup**: when the phone changes the volume, only "Volume  25%" and a bar (light green, red from
+  80 %) are shown for 1.5 s, then the metadata and corners come back.
+* no phone: device name and an animated "Pairing...". The backlight is switched off after 5 minutes without a phone
+  and on again when one connects.
+
+![now playing](../../docs/img/lcd-now-playing.png)
+![scrolling](../../docs/img/lcd-scrolling.png)
+![volume](../../docs/img/lcd-volume.png)
+![high volume](../../docs/img/lcd-volume-high.png)
+![pairing](../../docs/img/lcd-pairing.png)
+
+![wiring](../../docs/img/pinout.svg)
 
 | Signal | GPIO | | Signal | GPIO |
 |---|---|---|---|---|
@@ -145,8 +153,8 @@ screen shows:
 | LCD CS | 15 | | I2S LRCK / WS | 27 |
 | LCD DC | 2 | | status LED (optional) | 22 |
 | LCD RST | 4 | | BOOT button | 0 |
-| Brightness button | 13 (to GND) | | | |
-| LCD backlight | 32 | | console UART0 | 1 / 3 |
+| LCD backlight (PWM) | 32 | | brightness button (to GND) | 13 |
+| console UART0 | 1 / 3 | | | |
 
 Options (`-D` in `main/CMakeLists.txt`):
 
