@@ -48,7 +48,8 @@ typedef struct {
     uint8_t link;         /* LCD_LINK_* */
     uint8_t play_status;  /* AVRCP: 0 stopped, 1 playing, 2 paused, 3/4 seek, 0xff unknown */
     uint8_t volume;       /* AVRCP absolute volume 0..127 */
-    uint8_t sample_bytes; /* PCM bytes per sample of the running stream (2/3/4), 0 if none */
+    uint8_t bits;         /* bit depth the codec really carries (16 or 24), 0 = not known / not shown (LDAC, aptX HD) */
+    uint16_t kbps;        /* codec bitrate shown instead when bits is 0, 0 = not known yet */
     bool pairing;         /* pairing window open */
     uint32_t rate;        /* Hz of the running stream, 0 if none */
     char codec[LCD_CODEC_BYTES];

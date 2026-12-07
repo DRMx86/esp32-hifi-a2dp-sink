@@ -569,10 +569,38 @@ uint32_t a2dp_sink_media_dropped(void) { return atomic_load_explicit(&worker.med
 uint32_t a2dp_sink_media_rejected(void) { return initialized ? profile.sink.media_rejected : 0u; }
 uint32_t a2dp_sink_codec_bytes(void) { return atomic_load_explicit(&worker.resident_bytes, memory_order_relaxed); }
 const char *a2dp_sink_codec_label(void) { return host_config_valid ? codec_label(&host_config) : "none"; }
-bool a2dp_sink_format(uint32_t *rate, uint8_t *sample_bytes) {
+bool a2dp_sink_format(uint32_t *rate, uint8_t *bits, uint16_t *kbps) {
     if (!host_config_valid) return false;
     *rate = host_config.rate;
-    *sample_bytes = host_config.sample_bytes;
+    *bits = 0;
+    *kbps = 0;
+    const bool wide = host_config.sample_bytes != 2;
+    switch (codec_family(&host_config)) {
+    case FAM_SBC:
+    case FAM_AAC:
+    case FAM_OPUS:
+        *bits = 16;
+        break;
+    case FAM_APTX:
+        if (host_config.cie_size == 13) *kbps = 576; /* aptX HD */
+        else *bits = 16;                              /* aptX, aptX LL */
+        break;
+    case FAM_LHDC:
+        *bits = wide ? 24 : 16; /* the depth the phone encodes with */
+        break;
+    case FAM_LDAC:
+        if (info_value > 0) {
+            uint32_t samples = host_config.samples ? host_config.samples : 128u;
+            *kbps = (uint16_t)((uint32_t)info_value * 8u * host_config.rate / samples / 1000u);
+        }
+        break;
+    case FAM_SSC:
+        if (!wide) *bits = 16;
+        else if (info_value >= 0) *kbps = (uint16_t)ssc_kbps((unsigned)info_value);
+        break;
+    default:
+        break;
+    }
     return true;
 }
 TaskHandle_t a2dp_sink_decoder_task(void) { return decoder_task; }

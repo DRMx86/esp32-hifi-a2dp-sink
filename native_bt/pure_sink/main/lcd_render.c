@@ -254,11 +254,14 @@ bool lcd_scene_update(lcd_scene_t *s, const lcd_info_t *info, uint32_t now_ms) {
         band_text(s, LCD_BAND_CODEC, codec, NULL);
         snprintf(buf, sizeof buf, "Vol %u%%", volume_pct(info->volume));
         band_text(s, LCD_BAND_VOLUME, buf, NULL);
-        if (info->rate && info->sample_bytes) {
+        if (info->rate) {
             char rate[16];
             rate_text(rate, sizeof rate, info->rate);
-            /* sample_bytes is the container: 2 = 16 bit, 3 = 24 bit, 4 = 24 bit in 32 (LDAC, LHDC: what they decode to). */
-            snprintf(buf, sizeof buf, "%s/%ubit", rate, info->sample_bytes == 2 ? 16u : 24u);
+            /* The bit depth only where the codec fixes it. LDAC and aptX HD carry 24 bit whatever the source file
+             * was, so they show the bitrate instead (the link says nothing about the source). */
+            if (info->bits) snprintf(buf, sizeof buf, "%s/%ubit", rate, (unsigned)info->bits);
+            else if (info->kbps) snprintf(buf, sizeof buf, "%s %ukbps", rate, (unsigned)info->kbps);
+            else snprintf(buf, sizeof buf, "%s", rate);
             band_text(s, LCD_BAND_FORMAT, buf, NULL);
         } else {
             band_empty(s, LCD_BAND_FORMAT);

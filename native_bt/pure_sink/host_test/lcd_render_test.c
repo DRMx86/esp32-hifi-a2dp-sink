@@ -131,7 +131,7 @@ static lcd_info_t streaming(const char *title, const char *artist, const char *a
     i.play_status = 1;
     i.volume = 64;
     i.rate = 96000;
-    i.sample_bytes = 3;
+    i.kbps = 990; /* LDAC at 96 kHz */
     snprintf(i.codec, sizeof i.codec, "LDAC");
     snprintf(i.title, sizeof i.title, "%s", title);
     snprintf(i.artist, sizeof i.artist, "%s", artist);
@@ -405,14 +405,17 @@ static void test_incremental(void) {
 }
 
 static void test_format_text(void) {
-    static const struct { uint32_t rate; uint8_t bytes; const char *text; } cases[] = {
-        {96000, 4, "96kHz/24bit"}, {96000, 3, "96kHz/24bit"}, {44100, 2, "44.1kHz/16bit"}, {48000, 4, "48kHz/24bit"}};
+    static const struct { uint32_t rate; uint8_t bits; uint16_t kbps; const char *text; } cases[] = {
+        {96000, 24, 0, "96kHz/24bit"},     {44100, 16, 0, "44.1kHz/16bit"}, {48000, 16, 320, "48kHz/16bit"},
+        {44100, 0, 909, "44.1kHz 909kbps"}, {96000, 0, 990, "96kHz 990kbps"},  {48000, 0, 576, "48kHz 576kbps"},
+        {88200, 0, 606, "88.2kHz 606kbps"}, {96000, 0, 1212, "96kHz 1212kbps"}, {44100, 0, 0, "44.1kHz"}};
     for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
         static lcd_scene_t s;
         lcd_scene_init(&s, "X");
         lcd_info_t info = streaming("T", "A", "B");
         info.rate = cases[i].rate;
-        info.sample_bytes = cases[i].bytes;
+        info.bits = cases[i].bits;
+        info.kbps = cases[i].kbps;
         lcd_scene_update(&s, &info, 100);
         lcd_line_t want;
         memset(&want, 0, sizeof want);
@@ -459,7 +462,7 @@ static void test_robustness(void) {
     info.codec[LCD_CODEC_BYTES - 1] = 0;
     info.title[LCD_TEXT_BYTES - 1] = info.artist[LCD_TEXT_BYTES - 1] = info.album[LCD_TEXT_BYTES - 1] = 0;
     info.volume = 127;
-    info.sample_bytes = 4;
+    info.bits = 24;
     info.rate = 192000;
     info.play_status = 2;
     for (uint32_t t = 0; t < 30000; t += 16) lcd_scene_update(&s, &info, t);

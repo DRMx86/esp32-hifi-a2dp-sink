@@ -28,9 +28,10 @@ uint32_t a2dp_sink_media_dropped(void);
 /* Cumulative decoder-task time spent in the codec worker (us, wraps). */
 uint32_t a2dp_sink_decode_busy_us(void);
 const char *a2dp_sink_codec_label(void);
-/* Sample rate and sample size (2 = 16 bit, 3 = 24 bit, 4 = 24 bit in 32) of the codec the phone configured.
- * Unlike audio_out_stats() it is right from the moment the codec is configured, not only after the output
- * stage has applied it (which lags, and keeps the last stream's values until then). */
-bool a2dp_sink_format(uint32_t *rate, uint8_t *sample_bytes);
+/* What to show about the running stream, from the codec the phone configured (audio_out_stats() lags and keeps the
+ * last stream's values until the output stage applies the new ones). bits: 16 or 24 where the codec fixes the
+ * depth (SBC, AAC, aptX, LHDC, SSC), 0 for LDAC and aptX HD: they always carry 24 bit, so the source depth is
+ * unknown. kbps: the bitrate of those (aptX HD 576; LDAC and SSC once the stream reports it), else 0. */
+bool a2dp_sink_format(uint32_t *rate, uint8_t *bits, uint16_t *kbps);
 TaskHandle_t a2dp_sink_decoder_task(void);
 #endif
