@@ -8,6 +8,7 @@
  *             VIN -> 3V3 (or VIN/5V if your module has a regulator)   GND -> GND   SCK -> GND
  *   Status LED (optional)  GPIO22, active low (3V3 -> R -> LED -> GPIO22)
  *   BOOT button            GPIO0 (on the board)
+ *   Brightness button      GPIO13 -> push button -> GND (internal pull-up; each press steps the backlight level)
  *
  * Pins left alone on purpose: GPIO6..11 (flash), GPIO12 (flash-voltage strapping pin), GPIO34..39 (input only),
  * GPIO1/GPIO3 (console UART0). GPIO2 and GPIO15 are strapping pins too, but the board's own LCD wiring uses them. */
@@ -28,6 +29,7 @@
 
 #define PIN_STATUS_LED 22
 #define PIN_BOOT_BUTTON 0
+#define PIN_DIM_BUTTON 13 /* push button to GND: display brightness */
 #define PIN_CONSOLE_TX 1
 #define PIN_CONSOLE_RX 3
 
@@ -35,9 +37,9 @@
 #define BOARD_PIN_MASK                                                                                           \
     (PIN_BIT(PIN_I2S_BCK) | PIN_BIT(PIN_I2S_DIN) | PIN_BIT(PIN_I2S_LRCK) | PIN_BIT(PIN_LCD_MOSI) |               \
      PIN_BIT(PIN_LCD_SCLK) | PIN_BIT(PIN_LCD_CS) | PIN_BIT(PIN_LCD_DC) | PIN_BIT(PIN_LCD_RST) |                 \
-     PIN_BIT(PIN_LCD_BLK) | PIN_BIT(PIN_STATUS_LED) | PIN_BIT(PIN_BOOT_BUTTON) | PIN_BIT(PIN_CONSOLE_TX) |       \
+     PIN_BIT(PIN_LCD_BLK) | PIN_BIT(PIN_STATUS_LED) | PIN_BIT(PIN_BOOT_BUTTON) | PIN_BIT(PIN_DIM_BUTTON) | PIN_BIT(PIN_CONSOLE_TX) |       \
      PIN_BIT(PIN_CONSOLE_RX))
-#define BOARD_PIN_COUNT 13
+#define BOARD_PIN_COUNT 14
 
 /* A pin used twice would set one bit twice and leave fewer bits than pins. */
 _Static_assert(__builtin_popcountll(BOARD_PIN_MASK) == BOARD_PIN_COUNT, "GPIO conflict: two functions share a pin");

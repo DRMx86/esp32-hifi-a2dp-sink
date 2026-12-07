@@ -13,6 +13,8 @@
 #include "esp_private/periph_ctrl.h"
 #include "esp_rom_gpio.h"
 #include "esp_timer.h"
+#include "nvs.h"
+#include "freertos/FreeRTOS.h"
 #include "hal/spi_hal.h"
 #include "hal/spi_ll.h"
 #include "lcd_scroll.h"
@@ -134,6 +136,34 @@ static void delay_ms(unsigned ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
 static const uint8_t brightness_pct[] = {LCD_BRIGHTNESS_PCT_1, LCD_BRIGHTNESS_PCT_2, LCD_BRIGHTNESS_PCT_3};
 static _Atomic uint8_t brightness_level;
 static bool backlight_ready;
+#define BRIGHTNESS_LEVELS ((unsigned)(sizeof brightness_pct / sizeof brightness_pct[0]))
+#define DIM_DEBOUNCE_MS 30u
+#define DIM_REPEAT_MS 250u
+#define DIM_SAVE_DELAY_MS 2000u /* the level is stored this long after the last press (NVS "lcd"/"bright") */
+static _Atomic bool dim_edge;
+static nvs_handle_t dim_nvs;
+
+static void dim_isr(void *unused) {
+    (void)unused;
+    atomic_store(&dim_edge, true);
+    BaseType_t wake = pdFALSE;
+    if (task) vTaskNotifyGiveFromISR(task, &wake);
+    if (wake) portYIELD_FROM_ISR();
+}
+
+static void dim_load(void) {
+    if (nvs_open("lcd", NVS_READWRITE, &dim_nvs) != ESP_OK) {
+        dim_nvs = 0;
+        return;
+    }
+    uint8_t v = 0;
+    if (nvs_get_u8(dim_nvs, "bright", &v) == ESP_OK && v < BRIGHTNESS_LEVELS) atomic_store(&brightness_level, v);
+}
+
+static void dim_save(uint8_t level) {
+    if (!dim_nvs) return;
+    if (nvs_set_u8(dim_nvs, "bright", level) == ESP_OK) (void)nvs_commit(dim_nvs);
+}
 
 static void backlight_apply(bool on, unsigned level) {
     if (!backlight_ready) return;
@@ -202,6 +232,15 @@ static bool hardware_init(void) {
                                            .duty = 0};
     if (ledc_timer_config(&timer) != ESP_OK || ledc_channel_config(&channel) != ESP_OK) return false;
     backlight_ready = true;
+    dim_load(); /* the stored level, before the backlight comes on */
+    const gpio_config_t dim_io = {.pin_bit_mask = PIN_BIT(PIN_DIM_BUTTON),
+                                  .mode = GPIO_MODE_INPUT,
+                                  .pull_up_en = GPIO_PULLUP_ENABLE,
+                                  .intr_type = GPIO_INTR_NEGEDGE};
+    if (gpio_config(&dim_io) == ESP_OK) {
+        const esp_err_t e = gpio_install_isr_service(0);
+        if (e == ESP_OK || e == ESP_ERR_INVALID_STATE) (void)gpio_isr_handler_add(PIN_DIM_BUTTON, dim_isr, NULL);
+    }
     backlight(false); /* stays dark until the first picture is in RAM */
 
     /* SPI3 as a write-only master: SCLK and MOSI through the GPIO matrix, CS/DC by hand. */
@@ -257,6 +296,8 @@ static void display_task(void *unused) {
     uint32_t seen_rev = 0, idle_since = 0, last_full = 0;
     bool ready = false, on = false, idle_timing = false;
     uint8_t shown_level = 0;
+    uint32_t dim_check_at = 0, dim_last = 0, dim_save_at = 0;
+    bool dim_pending = false, dim_save_pending = false;
 
     lcd_scene_init(&scene, device_name);
     info.play_status = LCD_PLAY_UNKNOWN;
@@ -284,6 +325,25 @@ static void display_task(void *unused) {
             seen_rev = pending_rev;
         }
         portEXIT_CRITICAL(&lock);
+
+        /* Brightness button: debounced press steps the level; the level is stored a little after the last press. */
+        if (atomic_exchange(&dim_edge, false)) {
+            dim_pending = true;
+            dim_check_at = now + DIM_DEBOUNCE_MS;
+        }
+        if (dim_pending && (int32_t)(now - dim_check_at) >= 0) {
+            dim_pending = false;
+            if (gpio_get_level(PIN_DIM_BUTTON) == 0 && (dim_last == 0 || now - dim_last >= DIM_REPEAT_MS)) {
+                dim_last = now ? now : 1u;
+                atomic_store(&brightness_level, (uint8_t)((atomic_load(&brightness_level) + 1u) % BRIGHTNESS_LEVELS));
+                dim_save_pending = true;
+                dim_save_at = now + DIM_SAVE_DELAY_MS;
+            }
+        }
+        if (dim_save_pending && (int32_t)(now - dim_save_at) >= 0) {
+            dim_save_pending = false;
+            dim_save((uint8_t)atomic_load(&brightness_level));
+        }
 
         /* Backlight off after a long time without a phone, back on as soon as there is one. */
         const bool idle = info.link == LCD_LINK_IDLE && !info.pairing;
@@ -320,7 +380,7 @@ static void display_task(void *unused) {
             /* A plain delay, not a notification wait: the display must always leave the CPU to the idle task. */
             vTaskDelay(pdMS_TO_TICKS(LCD_SCROLL_FRAME_MS));
         } else {
-            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(POLL_MS));
+            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(dim_pending || dim_save_pending ? 10u : POLL_MS));
         }
     }
 }
@@ -334,13 +394,6 @@ bool lcd_display_init(const char *name) {
         return false;
     }
     return true;
-}
-
-void lcd_display_cycle_brightness(void) {
-    if (!task) return;
-    const uint8_t n = (uint8_t)(sizeof brightness_pct / sizeof brightness_pct[0]);
-    atomic_store(&brightness_level, (uint8_t)((atomic_load(&brightness_level) + 1u) % n));
-    xTaskNotifyGive(task);
 }
 
 void lcd_display_publish(const lcd_info_t *info) {

@@ -446,8 +446,6 @@ void app_main(void) {
             } else {
                 ESP_LOGI(TAG, "button: no AVRCP connection");
             }
-        } else if (button == BUTTON_MEDIUM) {
-            lcd_display_cycle_brightness();
         } else if (button == BUTTON_LONG) {
             window = true;
             window_until = now + PAIRING_WINDOW_MS;

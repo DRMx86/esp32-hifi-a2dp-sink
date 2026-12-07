@@ -79,7 +79,8 @@ typedef struct {
     uint16_t x, y, w, h; /* rectangle on the screen, pixels */
     uint16_t fg, bg;     /* RGB565 */
     uint8_t kind;        /* LCD_BAND_* */
-    uint8_t scale;       /* font magnification */
+    uint8_t face;        /* LCD_FACE_* (lcd_font.h) */
+    uint8_t scale;       /* integer magnification of the face */
     uint8_t align;       /* LCD_ALIGN_*, for text that fits */
     uint8_t pct;         /* bar fill, 0..100 */
     bool scroll;         /* this band may scroll when its text is wider than the box */

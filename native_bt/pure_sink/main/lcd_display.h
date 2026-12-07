@@ -52,8 +52,6 @@
 bool lcd_display_init(const char *device_name);
 /* Any task, nonblocking (a few microseconds): copy the new state for the display task and wake it. */
 void lcd_display_publish(const lcd_info_t *info);
-/* Any task: next backlight level (wraps around). */
-void lcd_display_cycle_brightness(void);
 /* For stack-usage logging. NULL before init. */
 TaskHandle_t lcd_display_task(void);
 #endif

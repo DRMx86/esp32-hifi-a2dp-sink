@@ -1,0 +1,3 @@
+ProFont (profont12/15/17/22/29 BDF bitmaps as shipped with u8g2, https://github.com/olikraus/u8g2/tree/master/tools/font/bdf)
+ProFont is Copyright (c) 1997, 2002 Tobias Jung (https://tobiasjung.name/profont/), free to use and redistribute.
+The font data in main/lcd_font.c is generated from these bitmaps by tools/gen_lcd_font.py.

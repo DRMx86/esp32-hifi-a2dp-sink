@@ -61,7 +61,7 @@ phone ──BR/EDR──> ESP32 controller (VHCI, core 1)
 * **Pairing**: discoverable whenever no phone holds an encrypted link; always
   connectable so bonded phones reconnect. New pairing is accepted while no
   other phone is connected. Up to 8 bonds; the 9th replaces the oldest slot.
-* **Button (GPIO0/BOOT)**: short press = AVRCP play/pause; hold 1.5-3 s and release = display brightness (3 levels); hold 3 s = pairing
+* **Button (GPIO0/BOOT)**: short press = AVRCP play/pause; hold 3 s = pairing
   mode for 120 s (disconnects the current phone and stays discoverable).
 
 ## Files
@@ -145,6 +145,7 @@ screen shows:
 | LCD CS | 15 | | I2S LRCK / WS | 27 |
 | LCD DC | 2 | | status LED (optional) | 22 |
 | LCD RST | 4 | | BOOT button | 0 |
+| Brightness button | 13 (to GND) | | | |
 | LCD backlight | 32 | | console UART0 | 1 / 3 |
 
 Options (`-D` in `main/CMakeLists.txt`):
@@ -156,7 +157,7 @@ Options (`-D` in `main/CMakeLists.txt`):
 | `LCD_BGR` | 0 | 1 if red and blue are swapped |
 | `LCD_Y_OFFSET` | 35 | position of the 170-pixel side in the controller's RAM |
 | `LCD_SPI_HZ` | 40000000 | lower it if the picture shows noise |
-| `LCD_BRIGHTNESS_PCT_1/2/3` | 100 / 45 / 12 | backlight levels the BOOT button steps through |
+| `LCD_BRIGHTNESS_PCT_1/2/3` | 100 / 45 / 12 | backlight levels the GPIO13 button steps through |
 | `LCD_IDLE_OFF_MS` | 300000 | backlight off without a phone (0 = never) |
 | `LCD_VOLUME_HIGH_PCT` | 80 | the volume popup bar turns from light green to red from this level |
 
@@ -169,7 +170,9 @@ and DMA: that driver puts about 2 KB of ISR code into IRAM, and this firmware's 
 bytes. The HAL runs from flash; sending a 5 KB strip costs about 1.5 ms of CPU in the priority-1 display task, which
 sleeps between frames so the idle task always runs.
 
-**BOOT button.** Short press = play/pause, hold 1.5 to 3 s and release = next display brightness (100 % → 45 % → 12 % → 100 %, backlight by PWM), hold 3 s = pairing mode. Without a phone the screen shows the device name and an animated `Pairing...`; while the phone changes the volume only the big volume and its bar are shown.
+**Brightness button.** A push button between GPIO13 and GND steps the backlight (100 % → 45 % → 12 % → 100 %, PWM). The level is stored in NVS (namespace `lcd`, key `bright`) two seconds after the last press and restored at boot. The BOOT button is unchanged: short press = play/pause, hold 3 s = pairing mode.
+
+**Text.** The font is ProFont, the one of the u8g2 sketch (`u8g2_font_profont*`): 29 px for the title, 22 px for the artist, 17 px for the album and the corners; the volume popup is the 22 px face at 2x. The glyph tables in `main/lcd_font.c` are generated from the BDF files in `tools/` with `tools/gen_lcd_font.py` (licence note in `tools/PROFONT_LICENSE.txt`). The format corner shows what the output stage gets, e.g. `96kHz/24bit` (LDAC and LHDC decode to 24 bit in a 32-bit container).
 
 **Scrolling engine.** Ported from the `OLED_ESP32S3_PICOW_SSD1306` sketch and kept in `main/lcd_scroll.c`
 (`lcd_scroll_step()`): artist, title and album take turns (in that order). A line that fits is skipped at once; a

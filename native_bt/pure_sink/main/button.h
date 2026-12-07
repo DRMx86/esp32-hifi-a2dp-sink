@@ -7,7 +7,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-typedef enum { BUTTON_NONE, BUTTON_SHORT, BUTTON_MEDIUM, BUTTON_LONG } button_event_t;
+typedef enum { BUTTON_NONE, BUTTON_SHORT, BUTTON_LONG } button_event_t;
 bool button_init(TaskHandle_t owner);
 button_event_t button_poll(uint32_t now_ms);
 uint32_t button_wait_ms(uint32_t now_ms);

@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "../main/lcd_render.c" /* include the .c files to reach their static helpers */
+#include "../main/lcd_font.c"
 #include "../main/lcd_scroll.c"
 
 static int failures;
@@ -77,17 +78,25 @@ static void lit_span(const lcd_band_t *b, unsigned *left, unsigned *right) {
 }
 
 static void test_font(void) {
-    for (unsigned g = 0; g < GLYPH_COUNT; ++g) {
-        unsigned lit = 0;
-        for (unsigned r = 0; r < 7; ++r) {
-            CHECK(font_rows[g][r] < 0x20);
-            lit += (unsigned)__builtin_popcount(font_rows[g][r]);
+    CHECK(lcd_faces[LCD_FACE_17].w == 9 && lcd_faces[LCD_FACE_17].h == 17);
+    CHECK(lcd_faces[LCD_FACE_22].w == 12 && lcd_faces[LCD_FACE_22].h == 22);
+    CHECK(lcd_faces[LCD_FACE_29].w == 16 && lcd_faces[LCD_FACE_29].h == 29);
+    for (unsigned f = 0; f < LCD_FACE_COUNT; ++f) {
+        const lcd_face_t *fc = &lcd_faces[f];
+        for (unsigned g = 0; g < GLYPH_COUNT; ++g) {
+            unsigned lit = 0;
+            for (unsigned c = 0; c < fc->w; ++c) {
+                const uint32_t col = fc->cols[g * fc->w + c];
+                CHECK(fc->h >= 32 || (col >> fc->h) == 0); /* nothing below the cell */
+                lit += (unsigned)__builtin_popcount(col);
+            }
+            if (g == GLYPH_SPACE) CHECK(lit == 0);
+            else CHECK(lit > 0);
         }
-        if (g == GLYPH_SPACE) CHECK(lit == 0);
-        else CHECK(lit > 0);
+        for (unsigned a = 1; a < GLYPH_COUNT; ++a)
+            for (unsigned b = a + 1; b < GLYPH_COUNT; ++b)
+                CHECK(memcmp(&fc->cols[a * fc->w], &fc->cols[b * fc->w], fc->w * sizeof(uint32_t)) != 0);
     }
-    for (unsigned a = 1; a < GLYPH_COUNT; ++a)
-        for (unsigned b = a + 1; b < GLYPH_COUNT; ++b) CHECK(memcmp(font_rows[a], font_rows[b], 7) != 0);
 }
 
 static void test_layout(void) {
@@ -218,8 +227,8 @@ static void test_scroll(void) {
     draw_dirty(&s);
     write_ppm("long_moving");
     /* Walk through the whole cycle: offsets never exceed the overflow, both lines get a turn, then it repeats. */
-    unsigned artist_max = text_px(&s.band[LCD_BAND_ARTIST].line, 2) - s.band[LCD_BAND_ARTIST].w;
-    unsigned title_max = text_px(&s.band[LCD_BAND_TITLE].line, 3) - s.band[LCD_BAND_TITLE].w;
+    unsigned artist_max = text_px(&s.band[LCD_BAND_ARTIST].line, LCD_FACE_22, 1) - s.band[LCD_BAND_ARTIST].w;
+    unsigned title_max = text_px(&s.band[LCD_BAND_TITLE].line, LCD_FACE_29, 1) - s.band[LCD_BAND_TITLE].w;
     unsigned seen_a = 0, seen_t = 0, turns = 0, prev_active = 0;
     for (uint32_t k = 0; k < 120000; k += 16) {
         lcd_scene_update(&s, &info, t + k);
@@ -306,7 +315,7 @@ static void test_volume_popup(void) {
     CHECK(s.band[LCD_BAND_POPUP].line.n == 11);
     unsigned l, r;
     lit_span(&s.band[LCD_BAND_POPUP], &l, &r);
-    CHECK(l + 2 >= s.band[LCD_BAND_POPUP].w - 1 - r && s.band[LCD_BAND_POPUP].w - 1 - r + 2 >= l);
+    CHECK(l + 6 >= s.band[LCD_BAND_POPUP].w - 1 - r && s.band[LCD_BAND_POPUP].w - 1 - r + 6 >= l);
     /* Bar fill is proportional. */
     unsigned filled = 0;
     const lcd_band_t *bar = &s.band[LCD_BAND_POPUP_BAR];
@@ -394,6 +403,24 @@ static void test_incremental(void) {
     CHECK(memcmp(inc, screen, sizeof inc) == 0);
 }
 
+static void test_format_text(void) {
+    static const struct { uint32_t rate; uint8_t bytes; const char *text; } cases[] = {
+        {96000, 4, "96kHz/24bit"}, {96000, 3, "96kHz/24bit"}, {44100, 2, "44.1kHz/16bit"}, {48000, 4, "48kHz/24bit"}};
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        static lcd_scene_t s;
+        lcd_scene_init(&s, "X");
+        lcd_info_t info = streaming("T", "A", "B");
+        info.rate = cases[i].rate;
+        info.sample_bytes = cases[i].bytes;
+        lcd_scene_update(&s, &info, 100);
+        lcd_line_t want;
+        memset(&want, 0, sizeof want);
+        line_append(&want, cases[i].text, LCD_TEXT_BYTES);
+        CHECK(line_equal(&s.band[LCD_BAND_FORMAT].line, &want));
+        CHECK(text_px(&want, LCD_FACE_17, 1) <= s.band[LCD_BAND_FORMAT].w);
+    }
+}
+
 static void test_text(void) {
     lcd_line_t l;
     memset(&l, 0, sizeof l);
@@ -447,6 +474,7 @@ int main(int argc, char **argv) {
     test_scroll();
     test_volume_popup();
     test_incremental();
+    test_format_text();
     test_robustness();
     if (failures) {
         printf("%d check(s) failed\n", failures);
