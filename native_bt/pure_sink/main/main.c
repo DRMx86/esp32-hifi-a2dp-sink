@@ -309,9 +309,11 @@ static void update_lcd(bool pairing_window) {
         audio_out_stats_t s;
         audio_out_stats(&s);
         info.volume = s.volume;
-        if (streaming && s.rate) {
-            info.rate = s.rate;
-            info.sample_bytes = s.sample_bytes;
+        uint32_t rate;
+        uint8_t bytes;
+        if (streaming && a2dp_sink_format(&rate, &bytes)) {
+            info.rate = rate;
+            info.sample_bytes = bytes;
         }
         if (avrcp) {
             info.play_status = view.playback_status;

@@ -569,4 +569,10 @@ uint32_t a2dp_sink_media_dropped(void) { return atomic_load_explicit(&worker.med
 uint32_t a2dp_sink_media_rejected(void) { return initialized ? profile.sink.media_rejected : 0u; }
 uint32_t a2dp_sink_codec_bytes(void) { return atomic_load_explicit(&worker.resident_bytes, memory_order_relaxed); }
 const char *a2dp_sink_codec_label(void) { return host_config_valid ? codec_label(&host_config) : "none"; }
+bool a2dp_sink_format(uint32_t *rate, uint8_t *sample_bytes) {
+    if (!host_config_valid) return false;
+    *rate = host_config.rate;
+    *sample_bytes = host_config.sample_bytes;
+    return true;
+}
 TaskHandle_t a2dp_sink_decoder_task(void) { return decoder_task; }
