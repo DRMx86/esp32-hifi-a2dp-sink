@@ -25,4 +25,7 @@ unsigned bt_security_bond_count(void);
 /* Pairing policy: new pairing is accepted while no other phone holds an
  * encrypted link, or anytime while the (button) pairing window is open. */
 void bt_security_pairing_window(bool open);
+/* Forget every bonded phone: RAM at once, the NVS store on the worker task. false if the worker queue is full.
+ * The caller should also disconnect the phones that are connected. */
+bool bt_security_erase_all(void);
 #endif

@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 560" font-family="Consolas, Menlo, monospace" font-size="14">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 690" font-family="Consolas, Menlo, monospace" font-size="14">
 <style>.t{fill:#e6edf3}.d{fill:#8b949e}.b{fill:#161b22;stroke:#30363d;stroke-width:1.5}.h{fill:#e6edf3;font-weight:bold;font-size:16px}</style>
-<rect width="900" height="560" fill="#0d1117"/>
-<rect class="b" x="300" y="30" width="580" height="450" rx="10"/>
+<rect width="900" height="690" fill="#0d1117"/>
+<rect class="b" x="300" y="30" width="580" height="614" rx="10"/>
 <text class="h" x="590" y="58" text-anchor="middle">ideaspark ESP32</text>
 <text class="d" x="590" y="78" text-anchor="middle">1.9" ST7789 170x320</text>
 <rect class="b" x="20" y="100" width="190" height="230" rx="10"/>
@@ -27,9 +27,11 @@
 <text class="t" x="440" y="260">GPIO4   RST</text>
 <text class="t" x="440" y="284">GPIO32  BLK (PWM)</text>
 <text class="h" x="440" y="328">Your wiring</text>
-<text class="t" x="440" y="352">GPIO0 (BOOT)</text><text class="d" x="440" y="370">click play/pause, 2x next, hold 3 s pairing</text>
-<text class="t" x="440" y="392">GPIO16 / 17 / 19</text><text class="d" x="440" y="410">previous / play-pause / next, other legs to GND</text>
-<text class="t" x="440" y="432">GPIO13</text><text class="d" x="440" y="450">brightness button, other leg to GND</text>
-<text class="t" x="440" y="472">GPIO22</text><text class="d" x="440" y="490">status LED (optional): 3V3 - R - LED - GPIO22</text>
-<text class="d" x="30" y="530">Console UART0: GPIO1 (TX) / GPIO3 (RX). GPIO6-11 flash and GPIO12 strapping: unused.</text>
+<text class="t" x="440" y="352">GPIO0 (BOOT)</text><text class="d" x="440" y="370">click 1x play/pause, 2x next, 3x previous</text><text class="d" x="440" y="388">hold 3 s: pairing mode; hold 10 s: erase paired</text>
+<text class="t" x="440" y="424">GPIO14</text><text class="d" x="440" y="442">second BOOT button, other leg to GND</text>
+<text class="t" x="440" y="468">GPIO16</text><text class="d" x="440" y="486">play / pause button, other leg to GND</text>
+<text class="t" x="440" y="512">GPIO17</text><text class="d" x="440" y="530">next (1x) / previous (2x), other leg to GND</text>
+<text class="t" x="440" y="556">GPIO13</text><text class="d" x="440" y="574">brightness button, other leg to GND</text>
+<text class="t" x="440" y="600">GPIO22</text><text class="d" x="440" y="618">status LED (optional): 3V3 - R - LED - GPIO22</text>
+<text class="d" x="30" y="672">Console UART0: GPIO1 (TX) / GPIO3 (RX). GPIO6-11 flash and GPIO12 strapping: unused.</text>
 </svg>

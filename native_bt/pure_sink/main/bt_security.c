@@ -26,7 +26,7 @@ typedef struct {
     esp_err_t error;
     uint8_t address[6], evict[6];
     dbt_classic_key_t key;
-    bool deleting, evicting, committed;
+    bool deleting, evicting, committed, erase_all;
 } store_job_t;
 
 static dbt_classic_security_t security;
@@ -123,6 +123,16 @@ static void store_worker(void *unused) {
         if (xQueueReceive(work_queue, &job, portMAX_DELAY) != pdTRUE) continue;
         char key[15];
         esp_err_t err = ESP_OK;
+        if (job.erase_all) { /* every bond in the namespace, whatever its key */
+            err = nvs_erase_all(storage);
+            if (err == ESP_OK) err = nvs_commit(storage);
+            job.error = err;
+            job.committed = err == ESP_OK;
+            (void)xQueueSend(done_queue, &job, portMAX_DELAY);
+            wipe(&job, sizeof(job));
+            xTaskNotifyGive(owner);
+            continue;
+        }
         if (job.evicting) {
             key_name(job.evict, key);
             err = nvs_erase_key(storage, key);
@@ -319,6 +329,16 @@ void bt_security_poll(uint32_t now_ms) {
     store_job_t job;
     while (xQueueReceive(done_queue, &job, 0) == pdTRUE) {
         if (store_inflight) --store_inflight;
+        if (job.erase_all) { /* no security-library store token to complete */
+            if (job.committed) {
+                for (unsigned i = 0; i < BOND_LIMIT; ++i) wipe(&bonds[i], sizeof(bonds[i]));
+                ESP_LOGI(TAG, "all bonds erased");
+            } else {
+                ESP_LOGE(TAG, "erasing the bonds failed: %s", esp_err_to_name(job.error));
+            }
+            wipe(&job, sizeof(job));
+            continue;
+        }
         if (job.committed) {
             if (job.evicting) {
                 int victim = find(job.evict);
@@ -364,3 +384,17 @@ unsigned bt_security_bond_count(void) {
     return count;
 }
 void bt_security_pairing_window(bool open) { window_open = open; }
+bool bt_security_erase_all(void) {
+    if (!work_queue) return false;
+    store_job_t job;
+    wipe(&job, sizeof(job));
+    job.erase_all = true;
+    const bool accepted = xQueueSend(work_queue, &job, 0) == pdTRUE;
+    if (accepted) {
+        ++store_inflight;
+        /* Forget them in RAM at once, so a phone reconnecting right now is not recognised any more. */
+        for (unsigned i = 0; i < BOND_LIMIT; ++i) wipe(&bonds[i], sizeof(bonds[i]));
+    }
+    wipe(&job, sizeof(job));
+    return accepted;
+}

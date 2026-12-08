@@ -1,6 +1,5 @@
-/* Buttons: see button.h. BOOT: short press (<1.5 s) = play/pause, double click = next track, hold 3 s = pairing mode.
- * The ISR (installed without ESP_INTR_FLAG_IRAM, so it lives in flash and needs no IRAM_ATTR) only sets a flag and
- * notifies the owner. */
+/* Buttons: see button.h. The ISR (installed without ESP_INTR_FLAG_IRAM, so it lives in flash and needs no IRAM_ATTR)
+ * only sets a flag and notifies the owner. */
 #include "button.h"
 
 #include <stdatomic.h>
@@ -9,25 +8,25 @@
 #include "driver/gpio.h"
 
 #define DEBOUNCE_MS 30u
-#define SHORT_MAX_MS 1500u
-#define LONG_MS 3000u
+#define CLICK_MAX_MS 1500u /* a press held longer than this is not a click */
 
 enum { WAIT_RELEASE, RELEASED, PRESSED };
 
 typedef struct {
     gpio_num_t pin;
-    bool on_press; /* report BUTTON_SHORT at the press instead of the release; no long press, no double click */
+    uint8_t max_clicks; /* 0: report BUTTON_SHORT at the press itself; else count up to this many clicks */
+    bool long_press;    /* hold events (3 s, 10 s) */
     _Atomic bool changed;
-    bool settling, long_fired, pending_click, second_click;
-    uint8_t state;
+    bool settling, long_fired, very_long_fired;
+    uint8_t state, clicks;
     uint32_t settle_at, pressed_at, click_at;
 } button_t;
 
 static button_t buttons[BUTTON_COUNT] = {
-    [BUTTON_BOOT] = {.pin = (gpio_num_t)PIN_BOOT_BUTTON},
-    [BUTTON_PREV] = {.pin = (gpio_num_t)PIN_KEY_PREV, .on_press = true},
-    [BUTTON_PLAY] = {.pin = (gpio_num_t)PIN_KEY_PLAY, .on_press = true},
-    [BUTTON_NEXT] = {.pin = (gpio_num_t)PIN_KEY_NEXT, .on_press = true},
+    [BUTTON_BOOT] = {.pin = (gpio_num_t)PIN_BOOT_BUTTON, .max_clicks = 3, .long_press = true},
+    [BUTTON_BOOT2] = {.pin = (gpio_num_t)PIN_BOOT_BUTTON_2, .max_clicks = 3, .long_press = true},
+    [BUTTON_PLAY] = {.pin = (gpio_num_t)PIN_KEY_PLAY},
+    [BUTTON_SKIP] = {.pin = (gpio_num_t)PIN_KEY_SKIP, .max_clicks = 2},
 };
 static TaskHandle_t owner;
 static bool initialized;
@@ -39,6 +38,7 @@ static void edge(void *arg) {
     if (wake) portYIELD_FROM_ISR();
 }
 static bool due(uint32_t now, uint32_t at) { return (int32_t)(now - at) >= 0; }
+static button_event_t clicks_event(unsigned n) { return n >= 3 ? BUTTON_TRIPLE : n == 2 ? BUTTON_DOUBLE : BUTTON_SHORT; }
 
 bool button_init(TaskHandle_t task) {
     if (initialized || !task) return false;
@@ -70,39 +70,42 @@ button_event_t button_poll(button_id_t id, uint32_t now) {
     button_event_t result = BUTTON_NONE;
     if (b->settling && due(now, b->settle_at)) {
         b->settling = false;
-        bool down = gpio_get_level(b->pin) == 0;
+        const bool down = gpio_get_level(b->pin) == 0;
         if (!down) {
-            if (b->state == PRESSED && !b->on_press && !b->long_fired && now - b->pressed_at < SHORT_MAX_MS) {
-                if (b->second_click) { /* second click of a double click */
-                    b->pending_click = b->second_click = false;
-                    result = BUTTON_DOUBLE;
-                } else { /* first click: wait to see whether a second one follows */
-                    b->pending_click = true;
+            if (b->state == PRESSED && b->max_clicks) {
+                if (!b->long_fired && now - b->pressed_at < CLICK_MAX_MS) {
                     b->click_at = now;
+                    if (++b->clicks >= b->max_clicks) { /* the most this button counts: no need to wait */
+                        result = clicks_event(b->clicks);
+                        b->clicks = 0;
+                    }
+                } else {
+                    b->clicks = 0; /* a long press is no click */
                 }
             }
-            else if (b->state == PRESSED && b->second_click) b->pending_click = false; /* long second press: no click */
-            b->second_click = false;
             b->state = RELEASED;
         } else if (b->state == RELEASED) {
             b->state = PRESSED;
             b->pressed_at = now;
-            b->long_fired = false;
-            if (b->on_press) result = BUTTON_SHORT;
-            else if (b->pending_click) b->second_click = true; /* within BUTTON_DOUBLE_MS: expiry below clears it */
+            b->long_fired = b->very_long_fired = false;
+            if (!b->max_clicks) result = BUTTON_SHORT;
         }
     }
-    if (!b->on_press) {
-        if (b->state == PRESSED && !b->settling && !b->long_fired && now - b->pressed_at >= LONG_MS) {
+    if (b->long_press && b->state == PRESSED && !b->settling) {
+        const uint32_t held = now - b->pressed_at;
+        if (!b->long_fired && held >= BUTTON_LONG_MS) {
             b->long_fired = true;
-            b->pending_click = b->second_click = false;
+            b->clicks = 0;
             result = BUTTON_LONG;
+        } else if (b->long_fired && !b->very_long_fired && held >= BUTTON_VERY_LONG_MS) {
+            b->very_long_fired = true;
+            result = BUTTON_VERY_LONG;
         }
-        /* No second click came in time: it was a single click. */
-        if (b->pending_click && b->state != PRESSED && !b->settling && due(now, b->click_at + BUTTON_DOUBLE_MS)) {
-            b->pending_click = false;
-            result = BUTTON_SHORT;
-        }
+    }
+    /* The series ended: no further click came in time. */
+    if (b->clicks && b->state != PRESSED && !b->settling && due(now, b->click_at + BUTTON_CLICK_GAP_MS)) {
+        result = clicks_event(b->clicks);
+        b->clicks = 0;
     }
     return result;
 }
@@ -112,15 +115,23 @@ uint32_t button_wait_ms(uint32_t now) {
     uint32_t wait = UINT32_MAX;
     for (unsigned i = 0; i < BUTTON_COUNT; ++i) {
         const button_t *b = &buttons[i];
-        uint32_t w = UINT32_MAX;
+        uint32_t at = 0;
+        bool timed = false;
         if (atomic_load_explicit(&b->changed, memory_order_acquire)) return 0;
-        if (b->settling) w = due(now, b->settle_at) ? 0 : b->settle_at - now;
-        else if (b->pending_click && b->state != PRESSED) w = due(now, b->click_at + BUTTON_DOUBLE_MS) ? 0 : b->click_at + BUTTON_DOUBLE_MS - now;
-        else if (b->state == PRESSED && !b->on_press && !b->long_fired) {
-            uint32_t held = now - b->pressed_at;
-            w = held >= LONG_MS ? 0 : LONG_MS - held;
+        if (b->settling) {
+            at = b->settle_at;
+            timed = true;
+        } else if (b->clicks && b->state != PRESSED) {
+            at = b->click_at + BUTTON_CLICK_GAP_MS;
+            timed = true;
+        } else if (b->long_press && b->state == PRESSED && !b->very_long_fired) {
+            at = b->pressed_at + (b->long_fired ? BUTTON_VERY_LONG_MS : BUTTON_LONG_MS);
+            timed = true;
         }
-        if (w < wait) wait = w;
+        if (timed) {
+            const uint32_t w = due(now, at) ? 0 : at - now;
+            if (w < wait) wait = w;
+        }
     }
     return wait;
 }

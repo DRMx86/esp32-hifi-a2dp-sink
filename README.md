@@ -76,9 +76,10 @@ The display (rendered by the same code the firmware runs, as pictures):
 | ![volume](docs/img/lcd-volume.png) | ![high volume](docs/img/lcd-volume-high.png) |
 
 * Any original ESP32 module with 4 MB flash (no PSRAM needed).
-* BOOT button (GPIO0): click = play/pause, double click = next track, hold 3 s = pairing mode for 120 s.
-* Media buttons (to GND): GPIO16 = previous track, GPIO17 = play/pause, GPIO19 = next track.
-* Brightness button (GPIO13 to GND): each press steps the display backlight; the level is kept across power cycles.
+* BOOT button (GPIO0) and a second button on GPIO14 (to GND), identical: 1 click = play/pause, 2 clicks = next track,
+  3 clicks = previous track, hold 3 s = pairing mode for 120 s, keep holding to 10 s = erase all paired devices.
+* GPIO16 (to GND) = play/pause. GPIO17 (to GND) = next track, double click = previous track.
+* Brightness button (GPIO13 to GND): each press steps the display backlight (medium is the default); the level is kept across power cycles.
 * The speaker shows up as **HiFi DRM**. Up to 8 devices are remembered; bonded devices reconnect on their own.
 
 ## Build and flash

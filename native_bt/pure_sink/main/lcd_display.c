@@ -139,7 +139,7 @@ static void delay_ms(unsigned ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
 #define BL_RES_BITS 8
 #define BL_MAX ((1u << BL_RES_BITS) - 1u)
 static const uint8_t brightness_pct[] = {LCD_BRIGHTNESS_PCT_1, LCD_BRIGHTNESS_PCT_2, LCD_BRIGHTNESS_PCT_3};
-static _Atomic uint8_t brightness_level;
+static _Atomic uint8_t brightness_level = 1; /* medium (the second level) until a stored level says otherwise */
 static bool backlight_ready;
 #define BRIGHTNESS_LEVELS ((unsigned)(sizeof brightness_pct / sizeof brightness_pct[0]))
 #define DIM_DEBOUNCE_MS 30u

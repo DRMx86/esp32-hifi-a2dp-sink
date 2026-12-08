@@ -205,12 +205,28 @@ static void test_idle_and_metadata(void) {
     CHECK(s.band[LCD_BAND_PAIRING].kind == LCD_BAND_EMPTY);
     CHECK(s.band[LCD_BAND_CODEC].kind == LCD_BAND_EMPTY && s.band[LCD_BAND_VOLUME].kind == LCD_BAND_EMPTY);
     CHECK(s.band[LCD_BAND_TITLE].kind == LCD_BAND_EMPTY && s.band[LCD_BAND_ARTIST].kind == LCD_BAND_EMPTY);
-    CHECK(s.band[LCD_BAND_NAME].face == LCD_FACE_29 && s.band[LCD_BAND_NAME].scale == 2); /* larger than the title */
-    CHECK(s.band[LCD_BAND_PAIRING].face == LCD_FACE_22 && s.band[LCD_BAND_PAIRING].scale == 1); /* smaller */
+    CHECK(s.band[LCD_BAND_NAME].face == LCD_FACE_22 && s.band[LCD_BAND_NAME].scale == 2); /* 24x44: larger than the title */
+    CHECK(s.band[LCD_BAND_PAIRING].face == LCD_FACE_17 && s.band[LCD_BAND_PAIRING].scale == 1); /* smaller again */
+    /* The name sits in the middle of the screen, vertically and horizontally. */
+    {
+        const lcd_band_t *nb = &s.band[LCD_BAND_NAME];
+        unsigned top = LCD_HEIGHT, bot = 0, left = LCD_WIDTH, right = 0;
+        for (unsigned y = nb->y; y < nb->y + nb->h; ++y)
+            for (unsigned x = nb->x; x < nb->x + nb->w; ++x)
+                if (is_lit(x, y)) {
+                    if (y < top) top = y;
+                    if (y > bot) bot = y;
+                    if (x < left) left = x;
+                    if (x > right) right = x;
+                }
+        CHECK(nb->y * 2 + nb->h == LCD_HEIGHT); /* the band is centered on the screen */
+        CHECK((top + bot) / 2 + 12 >= LCD_HEIGHT / 2 && (top + bot) / 2 <= LCD_HEIGHT / 2 + 12); /* glyph ink: the cap height sits in the band */
+        CHECK(left + right + 1 >= LCD_WIDTH - 24 && left + right + 1 <= LCD_WIDTH + 24);
+    }
     CHECK(s.band[LCD_BAND_PAIRING].y > s.band[LCD_BAND_NAME].y + s.band[LCD_BAND_NAME].h - 1u); /* below the name */
     unsigned l, r;
     lit_span(&s.band[LCD_BAND_NAME], &l, &r);
-    CHECK(l + 2 >= s.band[LCD_BAND_NAME].w - 1 - r && s.band[LCD_BAND_NAME].w - 1 - r + 2 >= l); /* centered */
+    CHECK(l + 8 >= s.band[LCD_BAND_NAME].w - 1 - r && s.band[LCD_BAND_NAME].w - 1 - r + 8 >= l); /* centered (glyph side bearings differ) */
     CHECK(lcd_scene_animating(&s));
     CHECK(!lcd_scene_update(&s, &idle, t1 + LCD_PAIRING_DELAY_MS - 50));
     /* "Pairing" with dots that count 0..3 and wrap; the word itself never moves. */
@@ -234,8 +250,26 @@ static void test_idle_and_metadata(void) {
     idle.pairing = true; /* pairing window looks the same as waiting */
     CHECK(!lcd_scene_update(&s, &idle, tp + 7 * LCD_PAIRING_DOT_MS + 20));
 
+    /* Erasing the paired devices shows a notice where "Pairing..." is, for LCD_NOTICE_MS. */
+    {
+        const uint32_t te = tp + 8000;
+        lcd_scene_update(&s, &idle, te);
+        CHECK(s.band[LCD_BAND_PAIRING].kind == LCD_BAND_TEXT && s.band[LCD_BAND_PAIRING].line.n == 10);
+        idle.erase_count = 1;
+        CHECK(lcd_scene_update(&s, &idle, te + 100));
+        CHECK(s.band[LCD_BAND_PAIRING].line.n == 21); /* "Paired devices erased" */
+        CHECK(text_px(&s.band[LCD_BAND_PAIRING].line, LCD_FACE_17, 1) <= s.band[LCD_BAND_PAIRING].w);
+        draw_dirty(&s);
+        write_ppm("erased");
+        lcd_scene_update(&s, &idle, te + 100 + LCD_NOTICE_MS - 1);
+        CHECK(s.band[LCD_BAND_PAIRING].line.n == 21);
+        lcd_scene_update(&s, &idle, te + 100 + LCD_NOTICE_MS);
+        CHECK(s.band[LCD_BAND_PAIRING].line.n == 10); /* the dots are back */
+    }
+
     /* A phone connects: name and pairing go, the track info comes (and the screen stays on the gradient). */
     lcd_info_t conn = streaming("Short Song", "The Artist", "The Album");
+    conn.erase_count = idle.erase_count; /* a global counter in the firmware: same for every info */
     CHECK(lcd_scene_update(&s, &conn, tp + 20000));
     CHECK(s.band[LCD_BAND_NAME].kind == LCD_BAND_EMPTY && s.band[LCD_BAND_PAIRING].kind == LCD_BAND_EMPTY);
     CHECK(s.gradient && !s.bg_dirty);

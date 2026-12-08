@@ -120,9 +120,11 @@ static const slot_t slots[LCD_BAND_COUNT] = {
     [LCD_BAND_ALBUM] = {MARGIN, 112, W_FULL, 17, LCD_FACE_17, 1, LCD_ALIGN_CENTER, true, COLOR_ALBUM},
     [LCD_BAND_POPUP] = {MARGIN, 48, W_FULL, 44, LCD_FACE_22, 2, LCD_ALIGN_CENTER, false, COLOR_TITLE},
     [LCD_BAND_POPUP_BAR] = {60, 106, 200, 10, LCD_FACE_17, 0, LCD_ALIGN_LEFT, false, COLOR_BAR_OK},
-    /* Device name: profont29 doubled (32x58 per character), 8 characters fill 256 of the 304 pixels. */
-    [LCD_BAND_NAME] = {MARGIN, 32, W_FULL, 58, LCD_FACE_29, 2, LCD_ALIGN_CENTER, false, COLOR_NAME},
-    [LCD_BAND_PAIRING] = {MARGIN, 112, W_FULL, 22, LCD_FACE_22, 1, LCD_ALIGN_CENTER, false, COLOR_PAIRING},
+    /* Device name: profont22 doubled (24x44 per character), 8 characters fill 192 of the 304 pixels, centered on
+     * the screen both ways. "Pairing..." sits a little below it in profont17. */
+    [LCD_BAND_NAME] = {MARGIN, (LCD_HEIGHT - 44) / 2, W_FULL, 44, LCD_FACE_22, 2, LCD_ALIGN_CENTER, false, COLOR_NAME},
+    [LCD_BAND_PAIRING] = {MARGIN, (LCD_HEIGHT - 44) / 2 + 44 + 13, W_FULL, 17, LCD_FACE_17, 1, LCD_ALIGN_CENTER, false,
+                          COLOR_PAIRING},
     /* Skull at 3x: 144x123, centered. */
     [LCD_BAND_SPLASH] = {(LCD_WIDTH - LCD_SPLASH_W * 3u) / 2u, (LCD_HEIGHT - LCD_SPLASH_H * 3u) / 2u, LCD_SPLASH_W * 3u,
                          LCD_SPLASH_H * 3u, LCD_FACE_17, 3, LCD_ALIGN_CENTER, false, COLOR_SPLASH},
@@ -293,6 +295,15 @@ bool lcd_scene_update(lcd_scene_t *s, const lcd_info_t *info, uint32_t now_ms) {
         s->splash_until_ms = now_ms + LCD_SPLASH_MS;
     }
     s->splash = (int32_t)(s->splash_until_ms - now_ms) > 0;
+    if (!s->erase_seen) { /* the first info is the baseline */
+        s->erase_seen = true;
+        s->last_erase_count = info->erase_count;
+    } else if (info->erase_count != s->last_erase_count) {
+        s->last_erase_count = info->erase_count;
+        s->notice_on = true;
+        s->notice_until_ms = now_ms + LCD_NOTICE_MS;
+    }
+    if (s->notice_on && (int32_t)(s->notice_until_ms - now_ms) <= 0) s->notice_on = false;
     if (s->gradient == s->splash) { /* background changes: the display repaints it, every band is drawn again */
         s->gradient = !s->splash;
         s->bg_dirty = true;
@@ -361,7 +372,9 @@ bool lcd_scene_update(lcd_scene_t *s, const lcd_info_t *info, uint32_t now_ms) {
             static const char *const dots[4] = {"Pairing   ", "Pairing.  ", "Pairing.. ", "Pairing..."};
             band_text(s, LCD_BAND_NAME, s->name, NULL);
             const uint32_t idle_for = now_ms - s->idle_since_ms;
-            if (idle_for >= LCD_PAIRING_DELAY_MS)
+            if (s->notice_on)
+                band_text(s, LCD_BAND_PAIRING, "Paired devices erased", NULL);
+            else if (idle_for >= LCD_PAIRING_DELAY_MS)
                 band_text(s, LCD_BAND_PAIRING, dots[((idle_for - LCD_PAIRING_DELAY_MS) / LCD_PAIRING_DOT_MS) % 4u], NULL);
             else
                 band_empty(s, LCD_BAND_PAIRING);

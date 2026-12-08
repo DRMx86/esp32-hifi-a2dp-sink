@@ -42,6 +42,9 @@
 #ifndef LCD_PAIRING_DELAY_MS
 #define LCD_PAIRING_DELAY_MS 3000u /* the "Pairing..." line shows up this long after the name, while no phone is connected */
 #endif
+#ifndef LCD_NOTICE_MS
+#define LCD_NOTICE_MS 3000u /* "Paired devices erased" stays this long where "Pairing..." is */
+#endif
 #ifndef LCD_VOLUME_HIGH_PCT
 #define LCD_VOLUME_HIGH_PCT 80u /* the popup bar turns red from this volume on */
 #endif
@@ -61,6 +64,7 @@ typedef struct {
     uint8_t bits;         /* bit depth the codec really carries (16 or 24), 0 = not known / not shown (LDAC, aptX HD) */
     uint16_t kbps;        /* codec bitrate shown instead when bits is 0, 0 = not known yet */
     bool pairing;         /* pairing window open */
+    uint8_t erase_count;  /* changes whenever the paired devices were erased: a notice shows for LCD_NOTICE_MS */
     uint32_t rate;        /* Hz of the running stream, 0 if none */
     char codec[LCD_CODEC_BYTES];
     char title[LCD_TEXT_BYTES], artist[LCD_TEXT_BYTES], album[LCD_TEXT_BYTES];
@@ -117,7 +121,9 @@ typedef struct {
     bool started, splash;     /* splash: skull on black until splash_until_ms */
     bool gradient;       /* the screen background is the gradient (everything but the splash) */
     bool bg_dirty;       /* the background changed: the display task repaints it, then draws all bands */
-    bool idle_timing;
+    bool idle_timing, notice_on, erase_seen;
+    uint8_t last_erase_count;
+    uint32_t notice_until_ms;
     uint32_t splash_until_ms, idle_since_ms;
     uint8_t last_volume;
     uint32_t popup_until_ms;

@@ -298,6 +298,7 @@ static void log_avrcp(void) {
 
 /* Collect what the LCD shows and hand it over when it differs from the last hand-over. Cheap enough to run
  * on every pass of the host loop; the loop already wakes for every event that changes any of these values. */
+static uint8_t erase_count; /* bumped on every erase of the paired devices; the LCD shows a notice when it changes */
 static void update_lcd(bool pairing_window) {
     static sink_avrcp_snapshot_t view;
     static lcd_info_t info, sent;
@@ -305,6 +306,7 @@ static void update_lcd(bool pairing_window) {
     memset(&info, 0, sizeof info);
     info.play_status = LCD_PLAY_UNKNOWN;
     info.pairing = pairing_window;
+    info.erase_count = erase_count;
     const bool avrcp = sink_avrcp_snapshot(&view) == DBT_OK && view.connected;
     const bool streaming = a2dp_sink_streaming();
     info.link = streaming ? LCD_LINK_STREAMING
@@ -443,22 +445,32 @@ void app_main(void) {
             if (bt_sdp_poll() != DBT_OK) dbt_runtime_abort(&runtime, DBT_FAULT_BAD_RESPONSE);
         }
 
-        /* Buttons: BOOT (click = play/pause, double click = next, hold 3 s = pairing), GPIO16/17/19 = previous /
-         * play-pause / next. Keys are queued because only one AVRCP key is in flight at a time. */
-        const button_event_t ev_boot = button_poll(BUTTON_BOOT, now), ev_prev = button_poll(BUTTON_PREV, now),
-                             ev_play = button_poll(BUTTON_PLAY, now), ev_next = button_poll(BUTTON_NEXT, now);
+        /* Buttons. BOOT and GPIO14 are the same remote: 1 click = play/pause, 2 = next track, 3 = previous track,
+         * hold 3 s = pairing mode, hold 10 s = forget every paired phone. GPIO16 = play/pause, GPIO17 = next track
+         * (2 clicks: previous). Keys are queued because only one AVRCP key is in flight at a time. */
+        const button_event_t remote[2] = {button_poll(BUTTON_BOOT, now), button_poll(BUTTON_BOOT2, now)};
+        const button_event_t ev_play = button_poll(BUTTON_PLAY, now), ev_skip = button_poll(BUTTON_SKIP, now);
         uint8_t wanted[4], wanted_n = 0;
         const char *why[4];
-        if (services && (ev_boot == BUTTON_SHORT || ev_boot == BUTTON_DOUBLE || ev_prev || ev_play || ev_next)) {
+        bool toggle_wanted = ev_play == BUTTON_SHORT;
+        for (unsigned i = 0; i < 2; ++i) toggle_wanted |= remote[i] == BUTTON_SHORT;
+        uint8_t toggle = AVRCP_PLAY;
+        if (services && toggle_wanted) {
             static sink_avrcp_snapshot_t view;
-            const uint8_t toggle = sink_avrcp_snapshot(&view) == DBT_OK && view.playback_status == 1 ? AVRCP_PAUSE : AVRCP_PLAY;
-            if (ev_boot == BUTTON_SHORT) { why[wanted_n] = "BOOT click"; wanted[wanted_n++] = toggle; }
-            if (ev_boot == BUTTON_DOUBLE) { why[wanted_n] = "BOOT double click"; wanted[wanted_n++] = AVRCP_FORWARD; }
-            if (ev_prev == BUTTON_SHORT) { why[wanted_n] = "previous"; wanted[wanted_n++] = AVRCP_BACKWARD; }
-            if (ev_play == BUTTON_SHORT) { why[wanted_n] = "play/pause"; wanted[wanted_n++] = toggle; }
-            if (ev_next == BUTTON_SHORT) { why[wanted_n] = "next"; wanted[wanted_n++] = AVRCP_FORWARD; }
+            if (sink_avrcp_snapshot(&view) == DBT_OK && view.playback_status == 1) toggle = AVRCP_PAUSE;
         }
-        for (uint8_t i = 0; i < wanted_n; ++i) {
+        if (services) {
+            for (unsigned i = 0; i < 2; ++i) {
+                const char *name = i ? "GPIO14" : "BOOT";
+                if (remote[i] == BUTTON_SHORT) { why[wanted_n] = name; wanted[wanted_n++] = toggle; }
+                else if (remote[i] == BUTTON_DOUBLE) { why[wanted_n] = name; wanted[wanted_n++] = AVRCP_FORWARD; }
+                else if (remote[i] == BUTTON_TRIPLE) { why[wanted_n] = name; wanted[wanted_n++] = AVRCP_BACKWARD; }
+            }
+            if (ev_play == BUTTON_SHORT) { why[wanted_n] = "GPIO16"; wanted[wanted_n++] = toggle; }
+            if (ev_skip == BUTTON_SHORT) { why[wanted_n] = "GPIO17"; wanted[wanted_n++] = AVRCP_FORWARD; }
+            else if (ev_skip == BUTTON_DOUBLE) { why[wanted_n] = "GPIO17"; wanted[wanted_n++] = AVRCP_BACKWARD; }
+        }
+        for (uint8_t i = 0; i < wanted_n && i < 4; ++i) {
             if (key_queued < KEY_QUEUE) key_queue[key_queued++] = wanted[i];
             ESP_LOGI(TAG, "button (%s): %s", why[i],
                      wanted[i] == AVRCP_PAUSE ? "pause" : wanted[i] == AVRCP_PLAY ? "play" : wanted[i] == AVRCP_FORWARD ? "next track" : "previous track");
@@ -474,14 +486,25 @@ void app_main(void) {
             for (uint8_t i = 1; i < key_queued; ++i) key_queue[i - 1] = key_queue[i];
             --key_queued;
         }
-        if (ev_boot == BUTTON_LONG) {
-            window = true;
-            window_until = now + PAIRING_WINDOW_MS;
-            bt_security_pairing_window(true);
-            ESP_LOGI(TAG, "button: pairing mode for %u s (disconnecting current phone)", PAIRING_WINDOW_MS / 1000u);
-            for (unsigned i = 0; i < DBT_MAX_LINKS; ++i) {
-                const dbt_link_t *l = &runtime.acl.links[i];
-                if (l->used && l->kind == DBT_LINK_CLASSIC) (void)dbt_gap_disconnect(&gap, l, 0x13);
+        for (unsigned i = 0; i < 2; ++i) {
+            if (remote[i] == BUTTON_LONG) {
+                window = true;
+                window_until = now + PAIRING_WINDOW_MS;
+                bt_security_pairing_window(true);
+                ESP_LOGI(TAG, "button: pairing mode for %u s (disconnecting current phone)", PAIRING_WINDOW_MS / 1000u);
+                for (unsigned k = 0; k < DBT_MAX_LINKS; ++k) {
+                    const dbt_link_t *l = &runtime.acl.links[k];
+                    if (l->used && l->kind == DBT_LINK_CLASSIC) (void)dbt_gap_disconnect(&gap, l, 0x13);
+                }
+            } else if (remote[i] == BUTTON_VERY_LONG) {
+                /* Still held after the 3 s pairing mode: forget every bonded phone (the pairing window stays open). */
+                ESP_LOGW(TAG, "button: erasing all paired devices");
+                if (bt_security_erase_all()) ++erase_count; /* the LCD shows "Paired devices erased" */
+                else ESP_LOGE(TAG, "button: erase refused (bond store busy), hold again");
+                for (unsigned k = 0; k < DBT_MAX_LINKS; ++k) {
+                    const dbt_link_t *l = &runtime.acl.links[k];
+                    if (l->used && l->kind == DBT_LINK_CLASSIC) (void)dbt_gap_disconnect(&gap, l, 0x13);
+                }
             }
         }
         if (key_pending && due(now, key_release_at)) {

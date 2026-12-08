@@ -61,10 +61,13 @@ phone ──BR/EDR──> ESP32 controller (VHCI, core 1)
 * **Pairing**: discoverable whenever no phone holds an encrypted link; always
   connectable so bonded phones reconnect. New pairing is accepted while no
   other phone is connected. Up to 8 bonds; the 9th replaces the oldest slot.
-* **Button (GPIO0/BOOT)**: click = AVRCP play/pause; double click = next track; hold 3 s = pairing
-  mode for 120 s (disconnects the current phone and stays discoverable).
-* **Media buttons** (push button to GND, internal pull-up): GPIO16 = previous track, GPIO17 = play/pause,
-  GPIO19 = next track (AVRCP pass-through, no phone-side setup).
+* **BOOT (GPIO0) and GPIO14** (a push button to GND, internal pull-up), identical: 1 click = AVRCP play/pause,
+  2 clicks = next track, 3 clicks = previous track; hold 3 s = pairing mode for 120 s (disconnects the current phone
+  and stays discoverable); keep holding to 10 s = forget every paired phone (the LCD shows "Paired devices erased").
+  The phone keeps its own side of the bond: forget the speaker there too before pairing again.
+* **GPIO16** (to GND) = play/pause. **GPIO17** (to GND) = next track, 2 clicks = previous track. Keys go to the
+  phone as AVRCP pass-through, no phone-side setup. A player may restart the current song instead of going to the
+  previous one if it has played for a few seconds.
 
 ## Files
 
@@ -79,7 +82,7 @@ phone ──BR/EDR──> ESP32 controller (VHCI, core 1)
 | `main/a2dp_sink.c` | Endpoints, validators and codec ops, codec worker, decoder task, codec logging, credit policy, delay reports |
 | `main/sink_avrcp.c` | AVRCP controller/target: keys, absolute volume, metadata |
 | `main/audio_out.c` | PCM ring, I2S writer, volume, drift handling |
-| `main/button.c` | BOOT click / double click / long press, GPIO16/17/19 media keys |
+| `main/button.c` | BOOT click / double click / long press, GPIO14/16/17 buttons, click counting, 3 s / 10 s hold |
 | `main/lcd_splash.c` | boot splash bitmap (skull, 48x41, 1 bpp) |
 
 
@@ -140,8 +143,8 @@ screen shows:
   80 %) are shown for 1.5 s, then the metadata and corners come back.
 * **background**: a vertical gradient, near black at the top and Spotify green (#1DB954) at the bottom.
 * **power-up**: the skull (`main/lcd_splash.c`, from `skull.txt`, drawn at 3x) on plain black without the gradient for 2.5 s.
-* no phone: the device name "HiFi DRM" (large, centered); after 3 s a smaller, darker, animated "Pairing..." appears
-  below it. The backlight is switched off after 5 minutes without a phone
+* no phone: the device name "HiFi DRM" centered on the screen; after 3 s a smaller, darker, animated "Pairing..." appears
+  below it. After the paired devices were erased, "Paired devices erased" shows there for 3 s. The backlight is switched off after 5 minutes without a phone
   and on again when one connects.
 
 ![now playing](../../docs/img/lcd-now-playing.png)
@@ -160,8 +163,8 @@ screen shows:
 | LCD DC | 2 | | status LED (optional) | 22 |
 | LCD RST | 4 | | BOOT button | 0 |
 | LCD backlight (PWM) | 32 | | brightness button (to GND) | 13 |
-| previous track button (to GND) | 16 | | play / pause button (to GND) | 17 |
-| next track button (to GND) | 19 | | console UART0 | 1 / 3 |
+| play / pause button (to GND) | 16 | | next / previous button (to GND) | 17 |
+| second BOOT button (to GND) | 14 | | console UART0 | 1 / 3 |
 
 Options (`-D` in `main/CMakeLists.txt`):
 
@@ -185,9 +188,9 @@ and DMA: that driver puts about 2 KB of ISR code into IRAM, and this firmware's 
 bytes. The HAL runs from flash; sending a 5 KB strip costs about 1.5 ms of CPU in the priority-1 display task, which
 sleeps between frames so the idle task always runs.
 
-**Brightness button.** A push button between GPIO13 and GND steps the backlight (100 % → 45 % → 12 % → 100 %, PWM). The level is stored in NVS (namespace `lcd`, key `bright`) two seconds after the last press and restored at boot. BOOT: click = play/pause, double click = next track, hold 3 s = pairing mode.
+**Brightness button.** A push button between GPIO13 and GND steps the backlight (100 % → 45 % → 12 % → 100 %, PWM); the default is the middle level, 45 %. The level is stored in NVS (namespace `lcd`, key `bright`) two seconds after the last press and restored at boot. The BOOT button is described under Pairing above.
 
-**Text.** The font is ProFont, the one of the u8g2 sketch (`u8g2_font_profont*`): 29 px for the title, 22 px for the artist, 17 px for the album and the corners; the volume popup is the 22 px face at 2x; the "HiFi DRM" name is the 29 px face at 2x and the "Pairing..." line the 22 px face. The glyph tables in `main/lcd_font.c` are generated from the BDF files in `tools/` with `tools/gen_lcd_font.py` (licence note in `tools/PROFONT_LICENSE.txt`). The format corner (bottom left) shows the sample rate and what the codec really carries: `44.1kHz/16bit` for SBC, AAC, aptX and LHDC at 16 bit, `96kHz/24bit` for LHDC at 24 bit. LDAC and aptX HD always carry 24-bit data, whatever the source file was (a 16-bit AAC file over LDAC is still 24 bit on the link), so they show the bitrate instead: `44.1kHz 909kbps` for LDAC (the real rate of the stream: the three quality steps are 303 / 606 / 909 kbps at 44.1 and 88.2 kHz and 330 / 660 / 990 kbps at 48 and 96 kHz, and ABR moves between them), `48kHz 576kbps` for aptX HD. Samsung SSC shows `/16bit` for its 16-bit modes and its bitrate for the 24-bit ones.
+**Text.** The font is ProFont, the one of the u8g2 sketch (`u8g2_font_profont*`): 29 px for the title, 22 px for the artist, 17 px for the album and the corners; the volume popup is the 22 px face at 2x; the "HiFi DRM" name is the 22 px face at 2x (centered on the screen) and the "Pairing..." line the 17 px face. The glyph tables in `main/lcd_font.c` are generated from the BDF files in `tools/` with `tools/gen_lcd_font.py` (licence note in `tools/PROFONT_LICENSE.txt`). The format corner (bottom left) shows the sample rate and what the codec really carries: `44.1kHz/16bit` for SBC, AAC, aptX and LHDC at 16 bit, `96kHz/24bit` for LHDC at 24 bit. LDAC and aptX HD always carry 24-bit data, whatever the source file was (a 16-bit AAC file over LDAC is still 24 bit on the link), so they show the bitrate instead: `44.1kHz 909kbps` for LDAC (the real rate of the stream: the three quality steps are 303 / 606 / 909 kbps at 44.1 and 88.2 kHz and 330 / 660 / 990 kbps at 48 and 96 kHz, and ABR moves between them), `48kHz 576kbps` for aptX HD. Samsung SSC shows `/16bit` for its 16-bit modes and its bitrate for the 24-bit ones.
 
 **Scrolling engine.** Ported from the `OLED_ESP32S3_PICOW_SSD1306` sketch and kept in `main/lcd_scroll.c`
 (`lcd_scroll_step()`): artist, title and album take turns (in that order). A line that fits is skipped at once; a
