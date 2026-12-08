@@ -6,6 +6,7 @@
 
 #include "lcd_font.h"
 #include "lcd_scroll.h"
+#include "lcd_splash.h"
 
 #define ICON_PLAY 95u
 #define ICON_PAUSE 96u
@@ -18,13 +19,24 @@
 #define COLOR_BG RGB565(0, 0, 0)
 #define COLOR_TITLE RGB565(255, 255, 255)
 #define COLOR_ARTIST RGB565(205, 210, 222)
-#define COLOR_ALBUM RGB565(128, 134, 148)
+#define COLOR_ALBUM RGB565(205, 215, 208)
 #define COLOR_CODEC RGB565(255, 255, 255)
 #define COLOR_VOLUME RGB565(255, 255, 255)
-#define COLOR_BAR_OK RGB565(144, 238, 144)  /* light green */
+#define COLOR_BAR_OK RGB565(255, 255, 255)  /* white: a green bar would vanish into the green gradient */
+#define COLOR_NAME RGB565(255, 255, 255)
+#define COLOR_PAIRING RGB565(178, 190, 182) /* a bit darker than the name */
+#define COLOR_SPLASH RGB565(255, 255, 255)
+/* Gradient: near black at the top, Spotify green (#1DB954) at the bottom, eased (t squared) so the text block in
+ * the middle stays on a dark background and the green gathers at the bottom. */
+#define GRAD_TOP_R 6u
+#define GRAD_TOP_G 8u
+#define GRAD_TOP_B 10u
+#define GRAD_BOT_R 29u
+#define GRAD_BOT_G 185u
+#define GRAD_BOT_B 84u
 #define COLOR_BAR_HIGH RGB565(255, 64, 64)  /* red */
-#define COLOR_DIM RGB565(140, 146, 160)
-#define COLOR_TRACK RGB565(48, 52, 60)
+#define COLOR_DIM RGB565(236, 242, 238)
+#define COLOR_TRACK RGB565(20, 40, 28)
 
 /* Latin-1 U+00C0..U+00FF folded to the nearest ASCII letter. */
 static const char latin1_fold[64 + 1] = "AAAAAAACEEEEIIII"
@@ -108,9 +120,30 @@ static const slot_t slots[LCD_BAND_COUNT] = {
     [LCD_BAND_ALBUM] = {MARGIN, 112, W_FULL, 17, LCD_FACE_17, 1, LCD_ALIGN_CENTER, true, COLOR_ALBUM},
     [LCD_BAND_POPUP] = {MARGIN, 48, W_FULL, 44, LCD_FACE_22, 2, LCD_ALIGN_CENTER, false, COLOR_TITLE},
     [LCD_BAND_POPUP_BAR] = {60, 106, 200, 10, LCD_FACE_17, 0, LCD_ALIGN_LEFT, false, COLOR_BAR_OK},
+    /* Device name: profont29 doubled (32x58 per character), 8 characters fill 256 of the 304 pixels. */
+    [LCD_BAND_NAME] = {MARGIN, 32, W_FULL, 58, LCD_FACE_29, 2, LCD_ALIGN_CENTER, false, COLOR_NAME},
+    [LCD_BAND_PAIRING] = {MARGIN, 112, W_FULL, 22, LCD_FACE_22, 1, LCD_ALIGN_CENTER, false, COLOR_PAIRING},
+    /* Skull at 3x: 144x123, centered. */
+    [LCD_BAND_SPLASH] = {(LCD_WIDTH - LCD_SPLASH_W * 3u) / 2u, (LCD_HEIGHT - LCD_SPLASH_H * 3u) / 2u, LCD_SPLASH_W * 3u,
+                         LCD_SPLASH_H * 3u, LCD_FACE_17, 3, LCD_ALIGN_CENTER, false, COLOR_SPLASH},
 };
 /* The scrolling lines take turns in this order (the order of the original sketch). */
 static const uint8_t scroll_band[LCD_SCROLL_LINES] = {LCD_BAND_ARTIST, LCD_BAND_TITLE, LCD_BAND_ALBUM};
+
+/* -------------------------------------------------------------- gradient */
+static uint16_t swap16(uint16_t c) { return (uint16_t)((c >> 8) | (c << 8)); }
+
+static uint16_t gradient_color(unsigned y) {
+    if (y > LCD_HEIGHT - 1u) y = LCD_HEIGHT - 1u;
+    const unsigned max = LCD_HEIGHT - 1u;
+    const unsigned w = (y * y * 256u) / (max * max); /* 0..256 */
+    const unsigned r = (GRAD_TOP_R * (256u - w) + GRAD_BOT_R * w) >> 8;
+    const unsigned g = (GRAD_TOP_G * (256u - w) + GRAD_BOT_G * w) >> 8;
+    const unsigned bl = (GRAD_TOP_B * (256u - w) + GRAD_BOT_B * w) >> 8;
+    return RGB565(r, g, bl);
+}
+
+uint16_t lcd_background_row(unsigned y) { return swap16(gradient_color(y)); }
 
 /* ---------------------------------------------------------------- status */
 static void rate_text(char *out, size_t size, uint32_t rate) {
@@ -152,6 +185,7 @@ static void band_reset(lcd_band_t *b, unsigned id) {
     b->align = sl->align;
     b->scroll = sl->scroll;
     b->kind = LCD_BAND_EMPTY;
+    b->grad = false;
 }
 
 void lcd_scene_init(lcd_scene_t *s, const char *device_name) {
@@ -205,8 +239,18 @@ static void band_bar(lcd_scene_t *s, unsigned id, unsigned pct) {
     b->offset = 0;
 }
 
+static void band_bitmap(lcd_scene_t *s, unsigned id, const uint8_t *bits, unsigned w, unsigned h) {
+    lcd_band_t *b = &s->band[id];
+    b->kind = LCD_BAND_BITMAP;
+    b->bits = bits;
+    b->bits_w = (uint8_t)w;
+    b->bits_h = (uint8_t)h;
+    b->line.n = 0;
+    b->offset = 0;
+}
+
 static bool band_differs(const lcd_band_t *a, const lcd_band_t *b) {
-    return a->kind != b->kind || a->pct != b->pct || a->fg != b->fg || a->offset != b->offset ||
+    return a->kind != b->kind || a->grad != b->grad || a->bits != b->bits || a->pct != b->pct || a->fg != b->fg || a->offset != b->offset ||
            !line_equal(&a->line, &b->line);
 }
 
@@ -243,6 +287,31 @@ bool lcd_scene_update(lcd_scene_t *s, const lcd_info_t *info, uint32_t now_ms) {
     const bool idle = info->link == LCD_LINK_IDLE;
     s->idle = idle;
 
+    /* Power-up: the skull on black for LCD_SPLASH_MS, then the gradient. */
+    if (!s->started) {
+        s->started = true;
+        s->splash_until_ms = now_ms + LCD_SPLASH_MS;
+    }
+    s->splash = (int32_t)(s->splash_until_ms - now_ms) > 0;
+    if (s->gradient == s->splash) { /* background changes: the display repaints it, every band is drawn again */
+        s->gradient = !s->splash;
+        s->bg_dirty = true;
+        lcd_scene_invalidate(s);
+    }
+    if (idle && !s->splash) {
+        if (!s->idle_timing) {
+            s->idle_timing = true;
+            s->idle_since_ms = now_ms;
+        }
+    } else {
+        s->idle_timing = false;
+    }
+
+    if (s->splash) {
+        for (unsigned i = 0; i < LCD_BAND_COUNT; ++i) band_empty(s, i);
+        band_bitmap(s, LCD_BAND_SPLASH, lcd_splash_bits, LCD_SPLASH_W, LCD_SPLASH_H);
+        s->band[LCD_BAND_SPLASH].fg = COLOR_SPLASH;
+    } else
     /* corners (the volume popup is the only thing on the screen while it shows) */
     if (idle || s->popup_on) {
         band_empty(s, LCD_BAND_CODEC);
@@ -271,34 +340,51 @@ bool lcd_scene_update(lcd_scene_t *s, const lcd_info_t *info, uint32_t now_ms) {
     }
 
     /* center: volume popup, or title / artist / album */
-    if (s->popup_on) {
+    if (s->splash) {
+        /* nothing else: the splash band is set above */
+    } else if (s->popup_on) {
         snprintf(buf, sizeof buf, "Volume  %u%%", volume_pct(info->volume));
         band_text(s, LCD_BAND_POPUP, buf, NULL);
         band_bar(s, LCD_BAND_POPUP_BAR, volume_pct(info->volume));
+        band_empty(s, LCD_BAND_NAME);
+        band_empty(s, LCD_BAND_PAIRING);
+        band_empty(s, LCD_BAND_SPLASH);
         band_empty(s, LCD_BAND_TITLE);
         band_empty(s, LCD_BAND_ARTIST);
         band_empty(s, LCD_BAND_ALBUM);
     } else {
         const bool has_meta = info->title[0] || info->artist[0] || info->album[0];
-        const char *title, *artist, *album;
+        band_empty(s, LCD_BAND_SPLASH);
         if (idle) {
-            title = s->name;
-            /* "Pairing" and 0..3 dots, padded with spaces so the word does not shift while the dots count up. */
+            /* The name first; "Pairing" and 0..3 dots follow LCD_PAIRING_DELAY_MS later, padded with spaces so the
+             * word does not shift while the dots count up. */
             static const char *const dots[4] = {"Pairing   ", "Pairing.  ", "Pairing.. ", "Pairing..."};
-            artist = dots[(now_ms / LCD_PAIRING_DOT_MS) % 4u];
-            album = "";
-        } else if (!has_meta) {
-            title = info->link == LCD_LINK_STREAMING ? "Streaming" : "Connected";
-            artist = "No track info";
-            album = "";
+            band_text(s, LCD_BAND_NAME, s->name, NULL);
+            const uint32_t idle_for = now_ms - s->idle_since_ms;
+            if (idle_for >= LCD_PAIRING_DELAY_MS)
+                band_text(s, LCD_BAND_PAIRING, dots[((idle_for - LCD_PAIRING_DELAY_MS) / LCD_PAIRING_DOT_MS) % 4u], NULL);
+            else
+                band_empty(s, LCD_BAND_PAIRING);
+            band_empty(s, LCD_BAND_TITLE);
+            band_empty(s, LCD_BAND_ARTIST);
+            band_empty(s, LCD_BAND_ALBUM);
         } else {
-            title = info->title[0] ? info->title : "Unknown title";
-            artist = info->artist;
-            album = info->album;
+            const char *title, *artist, *album;
+            if (!has_meta) {
+                title = info->link == LCD_LINK_STREAMING ? "Streaming" : "Connected";
+                artist = "No track info";
+                album = "";
+            } else {
+                title = info->title[0] ? info->title : "Unknown title";
+                artist = info->artist;
+                album = info->album;
+            }
+            band_text(s, LCD_BAND_TITLE, title, NULL);
+            band_text(s, LCD_BAND_ARTIST, artist, NULL);
+            band_text(s, LCD_BAND_ALBUM, album, NULL);
+            band_empty(s, LCD_BAND_NAME);
+            band_empty(s, LCD_BAND_PAIRING);
         }
-        band_text(s, LCD_BAND_TITLE, title, NULL);
-        band_text(s, LCD_BAND_ARTIST, artist, NULL);
-        band_text(s, LCD_BAND_ALBUM, album, NULL);
         band_empty(s, LCD_BAND_POPUP);
         band_empty(s, LCD_BAND_POPUP_BAR);
     }
@@ -312,6 +398,8 @@ bool lcd_scene_update(lcd_scene_t *s, const lcd_info_t *info, uint32_t now_ms) {
     for (unsigned i = 0; i < LCD_SCROLL_LINES; ++i) overflow[i] = band_overflow(&s->band[scroll_band[i]]);
     lcd_scroll_step(&s->scroll, now_ms, overflow, offset);
     for (unsigned i = 0; i < LCD_SCROLL_LINES; ++i) s->band[scroll_band[i]].offset = offset[i];
+
+    for (unsigned i = 0; i < LCD_BAND_COUNT; ++i) s->band[i].grad = s->gradient;
 
     /* A cleared band blanks its whole rectangle, so whatever overlaps it has to be drawn again afterwards. */
     for (unsigned i = 0; i < LCD_BAND_COUNT; ++i) {
@@ -346,21 +434,37 @@ void lcd_scene_band_done(lcd_scene_t *s, unsigned band) {
 void lcd_scene_invalidate(lcd_scene_t *s) { memset(s->drawn_valid, 0, sizeof s->drawn_valid); }
 
 bool lcd_scene_animating(const lcd_scene_t *s) {
-    if (s->popup_on || s->idle) return true;
+    if (s->popup_on || s->idle || s->splash) return true; /* idle: the name -> pairing delay and the dots; splash: its end */
     for (unsigned i = 0; i < LCD_BAND_COUNT; ++i)
         if (band_scrolls(&s->band[i])) return true;
     return false;
 }
 
 /* ------------------------------------------------------------------ draw */
-static uint16_t swap16(uint16_t c) { return (uint16_t)((c >> 8) | (c << 8)); }
-
 unsigned lcd_render_rows(const lcd_band_t *b, unsigned row0, unsigned rows, uint16_t *out) {
     if (row0 >= b->h) return 0;
     if (row0 + rows > b->h) rows = b->h - row0;
     const unsigned w = b->w;
     const uint16_t bg = swap16(b->bg), fg = swap16(b->fg);
-    for (unsigned i = 0; i < w * rows; ++i) out[i] = bg;
+    for (unsigned r = 0; r < rows; ++r) {
+        const uint16_t c = b->grad ? lcd_background_row(b->y + row0 + r) : bg;
+        for (unsigned x = 0; x < w; ++x) out[r * w + x] = c;
+    }
+
+    if (b->kind == LCD_BAND_BITMAP && b->bits && b->scale) {
+        const unsigned sc = b->scale, stride = (b->bits_w + 7u) / 8u, pw = b->bits_w * sc, ph = b->bits_h * sc;
+        const unsigned x0 = pw < w ? (w - pw) / 2u : 0u, y0 = ph < b->h ? (b->h - ph) / 2u : 0u;
+        for (unsigned r = 0; r < rows; ++r) {
+            const unsigned rr = row0 + r;
+            if (rr < y0 || rr >= y0 + ph) continue;
+            const unsigned sy = (rr - y0) / sc;
+            for (unsigned x = x0; x < x0 + pw && x < w; ++x) {
+                const unsigned sx = (x - x0) / sc;
+                if ((b->bits[sy * stride + sx / 8u] >> (sx % 8u)) & 1u) out[r * w + x] = fg;
+            }
+        }
+        return rows;
+    }
 
     if (b->kind == LCD_BAND_BAR) {
         const unsigned filled = w * b->pct / 100u;

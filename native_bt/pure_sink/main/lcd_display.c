@@ -113,20 +113,25 @@ static void draw_band(const lcd_band_t *b) {
     cs(1);
 }
 
-static void clear_screen(void) {
+/* Paint the whole screen: black, or the gradient background (the gaps between bands are never redrawn). */
+static void fill_background(bool gradient) {
     set_window(0, 0, LCD_WIDTH, LCD_HEIGHT);
     cs(0);
     dc(0);
     const uint8_t ramwr = 0x2C;
     spi_send(&ramwr, 1);
     dc(1);
-    memset(strip, 0, sizeof strip);
     for (unsigned row = 0; row < LCD_HEIGHT; row += LCD_STRIP_ROWS) {
         const unsigned n = row + LCD_STRIP_ROWS <= LCD_HEIGHT ? LCD_STRIP_ROWS : LCD_HEIGHT - row;
+        for (unsigned r = 0; r < n; ++r) {
+            const uint16_t c = gradient ? lcd_background_row(row + r) : 0;
+            for (unsigned x = 0; x < LCD_WIDTH; ++x) strip[r * LCD_WIDTH + x] = c;
+        }
         stream(strip, (size_t)LCD_WIDTH * n);
     }
     cs(1);
 }
+static void clear_screen(void) { fill_background(false); }
 
 static void delay_ms(unsigned ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
 
@@ -313,6 +318,7 @@ static void display_task(void *unused) {
             ESP_LOGI(TAG, "ST7789 %ux%u (MOSI %d SCLK %d CS %d DC %d RST %d BLK %d)", (unsigned)LCD_WIDTH,
                      (unsigned)LCD_HEIGHT, PIN_LCD_MOSI, PIN_LCD_SCLK, PIN_LCD_CS, PIN_LCD_DC, PIN_LCD_RST, PIN_LCD_BLK);
             lcd_scene_invalidate(&scene);
+            fill_background(scene.gradient); /* after a panel re-init the picture is gone; the scene mode decides the fill */
             ready = true;
             on = false; /* the backlight comes on below, after the first frame is drawn */
             last_full = now;
@@ -361,6 +367,10 @@ static void display_task(void *unused) {
                 last_full = now;
             }
             lcd_scene_update(&scene, &info, now);
+            if (scene.bg_dirty) { /* splash -> gradient: repaint the background, then every band (already invalidated) */
+                fill_background(scene.gradient);
+                scene.bg_dirty = false;
+            }
             for (unsigned i; (i = lcd_scene_next_dirty(&scene)) < LCD_BAND_COUNT;) {
                 draw_band(&scene.band[i]);
                 lcd_scene_band_done(&scene, i);

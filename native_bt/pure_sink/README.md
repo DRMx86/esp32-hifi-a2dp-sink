@@ -1,4 +1,4 @@
-# pure_sink — HiFi DM32 pure playback firmware
+# pure_sink — HiFi DRM pure playback firmware
 
 A minimal Bluetooth Classic A2DP speaker for the original ESP32 (4 MB flash, no
 PSRAM, PCM5102A DAC) built on the in-house `native_bt` host stack. It only
@@ -12,7 +12,7 @@ phone ──BR/EDR──> ESP32 controller (VHCI, core 1)
                      ▼
           host owner task (app_main, core 1, prio 20)  ── single event loop
           ├─ native_bt runtime: HCI, ACL, L2CAP, HCI flow control
-          ├─ GAP: "HiFi DM32", CoD 0x240414, discoverable/connectable
+          ├─ GAP: "HiFi DRM", CoD 0x240414, discoverable/connectable
           ├─ Classic security: SSP just works, link keys in NVS ("native_bonds")
           ├─ SDP server: A2DP Sink + AVRCP CT/TG records
           ├─ AVRCP: passthrough keys, absolute volume (target), metadata/play status
@@ -61,8 +61,11 @@ phone ──BR/EDR──> ESP32 controller (VHCI, core 1)
 * **Pairing**: discoverable whenever no phone holds an encrypted link; always
   connectable so bonded phones reconnect. New pairing is accepted while no
   other phone is connected. Up to 8 bonds; the 9th replaces the oldest slot.
-* **Button (GPIO0/BOOT)**: short press = AVRCP play/pause; hold 3 s = pairing
+* **Button (GPIO0/BOOT)**: click = AVRCP play/pause; double click = next track; hold 3 s = pairing
   mode for 120 s (disconnects the current phone and stays discoverable).
+* **Media buttons** (push button to GND, internal pull-up): GPIO12 = previous track, GPIO13 = play/pause,
+  GPIO14 = next track (AVRCP pass-through, no phone-side setup). GPIO12 is the flash-voltage strapping pin: the
+  button only pulls it to GND (what 3.3 V flash modules expect), so do not add a pull-up to it.
 
 ## Files
 
@@ -77,7 +80,8 @@ phone ──BR/EDR──> ESP32 controller (VHCI, core 1)
 | `main/a2dp_sink.c` | Endpoints, validators and codec ops, codec worker, decoder task, codec logging, credit policy, delay reports |
 | `main/sink_avrcp.c` | AVRCP controller/target: keys, absolute volume, metadata |
 | `main/audio_out.c` | PCM ring, I2S writer, volume, drift handling |
-| `main/button.c` | GPIO0 short/long press |
+| `main/button.c` | BOOT click / double click / long press, GPIO12/13/14 media keys |
+| `main/lcd_splash.c` | boot splash bitmap (skull, 48x41, 1 bpp) |
 
 
 ## Build and flash
@@ -133,9 +137,12 @@ screen shows:
 
 * **center**: song title (large), artist and album. Every line is centered; a line that is too wide scrolls instead.
 * **corners**: codec (top left), volume (top right), sample rate / bit depth (bottom left), play state (bottom right).
-* **volume popup**: when the phone changes the volume, only "Volume  25%" and a bar (light green, red from
+* **volume popup**: when the phone changes the volume, only "Volume  25%" and a bar (white, red from
   80 %) are shown for 1.5 s, then the metadata and corners come back.
-* no phone: device name and an animated "Pairing...". The backlight is switched off after 5 minutes without a phone
+* **background**: a vertical gradient, near black at the top and Spotify green (#1DB954) at the bottom.
+* **power-up**: the skull (`main/lcd_splash.c`, from `skull.txt`, drawn at 3x) on plain black without the gradient for 2.5 s.
+* no phone: the device name "HiFi DRM" (large, centered); after 3 s a smaller, darker, animated "Pairing..." appears
+  below it. The backlight is switched off after 5 minutes without a phone
   and on again when one connects.
 
 ![now playing](../../docs/img/lcd-now-playing.png)
@@ -153,8 +160,9 @@ screen shows:
 | LCD CS | 15 | | I2S LRCK / WS | 27 |
 | LCD DC | 2 | | status LED (optional) | 22 |
 | LCD RST | 4 | | BOOT button | 0 |
-| LCD backlight (PWM) | 32 | | brightness button (to GND) | 13 |
-| console UART0 | 1 / 3 | | | |
+| LCD backlight (PWM) | 32 | | brightness button (to GND) | 33 |
+| previous track button (to GND) | 12 | | play / pause button (to GND) | 13 |
+| next track button (to GND) | 14 | | console UART0 | 1 / 3 |
 
 Options (`-D` in `main/CMakeLists.txt`):
 
@@ -165,9 +173,9 @@ Options (`-D` in `main/CMakeLists.txt`):
 | `LCD_BGR` | 0 | 1 if red and blue are swapped |
 | `LCD_Y_OFFSET` | 35 | position of the 170-pixel side in the controller's RAM |
 | `LCD_SPI_HZ` | 40000000 | lower it if the picture shows noise |
-| `LCD_BRIGHTNESS_PCT_1/2/3` | 100 / 45 / 12 | backlight levels the GPIO13 button steps through |
+| `LCD_BRIGHTNESS_PCT_1/2/3` | 100 / 45 / 12 | backlight levels the GPIO33 button steps through |
 | `LCD_IDLE_OFF_MS` | 300000 | backlight off without a phone (0 = never) |
-| `LCD_VOLUME_HIGH_PCT` | 80 | the volume popup bar turns from light green to red from this level |
+| `LCD_VOLUME_HIGH_PCT` | 80 | the volume popup bar turns from white to red from this level |
 
 The display runs in its own priority-1 task on core 0 and only receives a copy of the state from the host loop, so it
 never calls into the Bluetooth stack. There is no frame buffer (it would take 108 KB): the screen is a few
@@ -178,9 +186,9 @@ and DMA: that driver puts about 2 KB of ISR code into IRAM, and this firmware's 
 bytes. The HAL runs from flash; sending a 5 KB strip costs about 1.5 ms of CPU in the priority-1 display task, which
 sleeps between frames so the idle task always runs.
 
-**Brightness button.** A push button between GPIO13 and GND steps the backlight (100 % → 45 % → 12 % → 100 %, PWM). The level is stored in NVS (namespace `lcd`, key `bright`) two seconds after the last press and restored at boot. The BOOT button is unchanged: short press = play/pause, hold 3 s = pairing mode.
+**Brightness button.** A push button between GPIO33 and GND steps (it was GPIO13 before the media buttons took that pin) the backlight (100 % → 45 % → 12 % → 100 %, PWM). The level is stored in NVS (namespace `lcd`, key `bright`) two seconds after the last press and restored at boot. BOOT: click = play/pause, double click = next track, hold 3 s = pairing mode.
 
-**Text.** The font is ProFont, the one of the u8g2 sketch (`u8g2_font_profont*`): 29 px for the title, 22 px for the artist, 17 px for the album and the corners; the volume popup is the 22 px face at 2x. The glyph tables in `main/lcd_font.c` are generated from the BDF files in `tools/` with `tools/gen_lcd_font.py` (licence note in `tools/PROFONT_LICENSE.txt`). The format corner (bottom left) shows the sample rate and what the codec really carries: `44.1kHz/16bit` for SBC, AAC, aptX and LHDC at 16 bit, `96kHz/24bit` for LHDC at 24 bit. LDAC and aptX HD always carry 24-bit data, whatever the source file was (a 16-bit AAC file over LDAC is still 24 bit on the link), so they show the bitrate instead: `44.1kHz 909kbps` for LDAC (the real rate of the stream: the three quality steps are 303 / 606 / 909 kbps at 44.1 and 88.2 kHz and 330 / 660 / 990 kbps at 48 and 96 kHz, and ABR moves between them), `48kHz 576kbps` for aptX HD. Samsung SSC shows `/16bit` for its 16-bit modes and its bitrate for the 24-bit ones.
+**Text.** The font is ProFont, the one of the u8g2 sketch (`u8g2_font_profont*`): 29 px for the title, 22 px for the artist, 17 px for the album and the corners; the volume popup is the 22 px face at 2x; the "HiFi DRM" name is the 29 px face at 2x and the "Pairing..." line the 22 px face. The glyph tables in `main/lcd_font.c` are generated from the BDF files in `tools/` with `tools/gen_lcd_font.py` (licence note in `tools/PROFONT_LICENSE.txt`). The format corner (bottom left) shows the sample rate and what the codec really carries: `44.1kHz/16bit` for SBC, AAC, aptX and LHDC at 16 bit, `96kHz/24bit` for LHDC at 24 bit. LDAC and aptX HD always carry 24-bit data, whatever the source file was (a 16-bit AAC file over LDAC is still 24 bit on the link), so they show the bitrate instead: `44.1kHz 909kbps` for LDAC (the real rate of the stream: the three quality steps are 303 / 606 / 909 kbps at 44.1 and 88.2 kHz and 330 / 660 / 990 kbps at 48 and 96 kHz, and ABR moves between them), `48kHz 576kbps` for aptX HD. Samsung SSC shows `/16bit` for its 16-bit modes and its bitrate for the 24-bit ones.
 
 **Scrolling engine.** Ported from the `OLED_ESP32S3_PICOW_SSD1306` sketch and kept in `main/lcd_scroll.c`
 (`lcd_scroll_step()`): artist, title and album take turns (in that order). A line that fits is skipped at once; a

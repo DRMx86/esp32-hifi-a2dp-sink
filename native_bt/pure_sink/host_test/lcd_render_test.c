@@ -12,6 +12,7 @@
 #include "../main/lcd_render.c" /* include the .c files to reach their static helpers */
 #include "../main/lcd_font.c"
 #include "../main/lcd_scroll.c"
+#include "../main/lcd_splash.c"
 
 static int failures;
 #define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); ++failures; } } while (0)
@@ -58,10 +59,33 @@ static void write_ppm(const char *name) {
     fclose(f);
 }
 
+/* Host-order RGB565 of the gradient background at row y. */
+static uint16_t grad_px(unsigned y) {
+    const uint16_t c = lcd_background_row(y);
+    return (uint16_t)((c >> 8) | (c << 8));
+}
+/* A pixel that is neither black nor the gradient background: text, icon or bar. */
+static bool is_lit(unsigned x, unsigned y) { return screen[y][x] != 0 && screen[y][x] != grad_px(y); }
+
+/* A scene whose splash is long over (the tests below use times from 0 up to the uint32 wrap). */
+static void init_ready(lcd_scene_t *s, const char *name) {
+    lcd_scene_init(s, name);
+    s->started = true;
+    s->splash_until_ms = 0xffffff00u;
+    s->gradient = true;
+    for (unsigned y = 0; y < LCD_HEIGHT; ++y)
+        for (unsigned x = 0; x < LCD_WIDTH; ++x) screen[y][x] = grad_px(y); /* what the display task paints first */
+}
+
+static void paint_bg(const lcd_scene_t *s) {
+    for (unsigned y = 0; y < LCD_HEIGHT; ++y)
+        for (unsigned x = 0; x < LCD_WIDTH; ++x) screen[y][x] = s->gradient ? grad_px(y) : 0;
+}
+
 static unsigned lit_in(unsigned x0, unsigned y0, unsigned w, unsigned h) {
     unsigned n = 0;
     for (unsigned y = y0; y < y0 + h; ++y)
-        for (unsigned x = x0; x < x0 + w; ++x) n += screen[y][x] != 0;
+        for (unsigned x = x0; x < x0 + w; ++x) n += is_lit(x, y);
     return n;
 }
 
@@ -71,7 +95,7 @@ static void lit_span(const lcd_band_t *b, unsigned *left, unsigned *right) {
     *right = 0;
     for (unsigned y = b->y; y < b->y + b->h; ++y)
         for (unsigned x = 0; x < b->w; ++x)
-            if (screen[y][b->x + x]) {
+            if (is_lit(b->x + x, y)) {
                 if (x < *left) *left = x;
                 if (x > *right) *right = x;
             }
@@ -139,46 +163,99 @@ static lcd_info_t streaming(const char *title, const char *artist, const char *a
     return i;
 }
 
+/* Ends the splash: the first update starts it at t0, this one is past its end. */
+#define AFTER_SPLASH(t0) ((t0) + LCD_SPLASH_MS + 10u)
+
 static void test_idle_and_metadata(void) {
     static lcd_scene_t s;
-    lcd_scene_init(&s, "HiFi DM32");
+    lcd_scene_init(&s, "HiFi DRM");
     memset(screen, 0, sizeof screen);
     lcd_info_t idle;
     memset(&idle, 0, sizeof idle);
     idle.play_status = LCD_PLAY_UNKNOWN;
+
+    /* Splash: the skull on plain black, nothing else, no gradient. */
     CHECK(lcd_scene_update(&s, &idle, 0));
+    CHECK(s.splash && !s.gradient && !s.bg_dirty);
+    for (unsigned i = 0; i < LCD_BAND_COUNT; ++i) CHECK((s.band[i].kind == LCD_BAND_BITMAP) == (i == LCD_BAND_SPLASH));
     draw_dirty(&s);
-    write_ppm("idle");
-    CHECK(s.band[LCD_BAND_TITLE].kind == LCD_BAND_TEXT);
-    CHECK(s.band[LCD_BAND_CODEC].kind == LCD_BAND_EMPTY && s.band[LCD_BAND_VOLUME].kind == LCD_BAND_EMPTY);
-    /* "Pairing" with dots that count 0..3 and wrap; the word itself never moves. */
+    write_ppm("splash");
+    const lcd_band_t *sp = &s.band[LCD_BAND_SPLASH];
+    CHECK(sp->x * 2 + sp->w == LCD_WIDTH && sp->y * 2 + sp->h + 1u == LCD_HEIGHT); /* centered (odd height: 1 px off) */
+    unsigned lit = 0, expect = 0;
+    for (unsigned y = 0; y < LCD_SPLASH_H; ++y)
+        for (unsigned x = 0; x < LCD_SPLASH_W; ++x) expect += (lcd_splash_bits[y * 6 + x / 8] >> (x % 8)) & 1u;
+    for (unsigned y = 0; y < LCD_HEIGHT; ++y)
+        for (unsigned x = 0; x < LCD_WIDTH; ++x) lit += screen[y][x] != 0;
+    CHECK(lit == expect * 9u && expect > 400); /* every skull pixel is 3x3, the rest is black */
     CHECK(lcd_scene_animating(&s));
+    CHECK(!lcd_scene_update(&s, &idle, LCD_SPLASH_MS - 100)); /* still the same picture */
+    CHECK(s.splash);
+
+    /* Splash over: gradient background, the name alone; "Pairing" follows LCD_PAIRING_DELAY_MS later. */
+    const uint32_t t1 = AFTER_SPLASH(0);
+    CHECK(lcd_scene_update(&s, &idle, t1));
+    CHECK(!s.splash && s.gradient && s.bg_dirty);
+    paint_bg(&s); /* the display task repaints the background here */
+    s.bg_dirty = false;
+    draw_dirty(&s);
+    write_ppm("name");
+    CHECK(s.band[LCD_BAND_SPLASH].kind == LCD_BAND_EMPTY);
+    CHECK(s.band[LCD_BAND_NAME].kind == LCD_BAND_TEXT && s.band[LCD_BAND_NAME].line.n == 8);
+    CHECK(s.band[LCD_BAND_PAIRING].kind == LCD_BAND_EMPTY);
+    CHECK(s.band[LCD_BAND_CODEC].kind == LCD_BAND_EMPTY && s.band[LCD_BAND_VOLUME].kind == LCD_BAND_EMPTY);
+    CHECK(s.band[LCD_BAND_TITLE].kind == LCD_BAND_EMPTY && s.band[LCD_BAND_ARTIST].kind == LCD_BAND_EMPTY);
+    CHECK(s.band[LCD_BAND_NAME].face == LCD_FACE_29 && s.band[LCD_BAND_NAME].scale == 2); /* larger than the title */
+    CHECK(s.band[LCD_BAND_PAIRING].face == LCD_FACE_22 && s.band[LCD_BAND_PAIRING].scale == 1); /* smaller */
+    CHECK(s.band[LCD_BAND_PAIRING].y > s.band[LCD_BAND_NAME].y + s.band[LCD_BAND_NAME].h - 1u); /* below the name */
+    unsigned l, r;
+    lit_span(&s.band[LCD_BAND_NAME], &l, &r);
+    CHECK(l + 2 >= s.band[LCD_BAND_NAME].w - 1 - r && s.band[LCD_BAND_NAME].w - 1 - r + 2 >= l); /* centered */
+    CHECK(lcd_scene_animating(&s));
+    CHECK(!lcd_scene_update(&s, &idle, t1 + LCD_PAIRING_DELAY_MS - 50));
+    /* "Pairing" with dots that count 0..3 and wrap; the word itself never moves. */
+    const uint32_t tp = t1 + LCD_PAIRING_DELAY_MS;
     unsigned dots_seen[4] = {0}, first_l = 0;
     for (unsigned k = 0; k < 8; ++k) {
-        lcd_scene_update(&s, &idle, 100 + k * LCD_PAIRING_DOT_MS);
+        lcd_scene_update(&s, &idle, tp + k * LCD_PAIRING_DOT_MS);
         draw_dirty(&s);
-        const lcd_line_t *ln = &s.band[LCD_BAND_ARTIST].line;
+        const lcd_line_t *ln = &s.band[LCD_BAND_PAIRING].line;
         CHECK(ln->n == 10);
         unsigned l2, r2;
-        lit_span(&s.band[LCD_BAND_ARTIST], &l2, &r2);
+        lit_span(&s.band[LCD_BAND_PAIRING], &l2, &r2);
         if (k == 0) first_l = l2;
         CHECK(l2 == first_l); /* left edge fixed */
-        ++dots_seen[(100 + k * LCD_PAIRING_DOT_MS) / LCD_PAIRING_DOT_MS % 4];
+        ++dots_seen[k % 4];
+        CHECK(s.band[LCD_BAND_PAIRING].line.g[7] == (k % 4 >= 1 ? '.' : ' ') - 0x20);
     }
     CHECK(dots_seen[0] == 2 && dots_seen[1] == 2 && dots_seen[2] == 2 && dots_seen[3] == 2);
     write_ppm("pairing");
-    CHECK(!lcd_scene_update(&s, &idle, 100 + 7 * LCD_PAIRING_DOT_MS + 10)); /* same dots: nothing to draw */
+    CHECK(!lcd_scene_update(&s, &idle, tp + 7 * LCD_PAIRING_DOT_MS + 10)); /* same dots: nothing to draw */
     idle.pairing = true; /* pairing window looks the same as waiting */
-    CHECK(!lcd_scene_update(&s, &idle, 100 + 7 * LCD_PAIRING_DOT_MS + 20));
+    CHECK(!lcd_scene_update(&s, &idle, tp + 7 * LCD_PAIRING_DOT_MS + 20));
+
+    /* A phone connects: name and pairing go, the track info comes (and the screen stays on the gradient). */
+    lcd_info_t conn = streaming("Short Song", "The Artist", "The Album");
+    CHECK(lcd_scene_update(&s, &conn, tp + 20000));
+    CHECK(s.band[LCD_BAND_NAME].kind == LCD_BAND_EMPTY && s.band[LCD_BAND_PAIRING].kind == LCD_BAND_EMPTY);
+    CHECK(s.gradient && !s.bg_dirty);
+    draw_dirty(&s);
+    /* Phone gone again: the name is back at once, "Pairing" only after the delay. */
+    CHECK(lcd_scene_update(&s, &idle, tp + 30000));
+    CHECK(s.band[LCD_BAND_NAME].kind == LCD_BAND_TEXT && s.band[LCD_BAND_PAIRING].kind == LCD_BAND_EMPTY);
+    lcd_scene_update(&s, &idle, tp + 30000 + LCD_PAIRING_DELAY_MS);
+    CHECK(s.band[LCD_BAND_PAIRING].kind == LCD_BAND_TEXT);
+    paint_bg(&s);
+    lcd_scene_invalidate(&s);
+    draw_dirty(&s);
 
     /* Short text: all three lines are centered, corners show codec, volume, format and state. */
     lcd_info_t info = streaming("Short Song", "The Artist", "The Album");
-    CHECK(lcd_scene_update(&s, &info, 6000));
+    CHECK(lcd_scene_update(&s, &info, 60000));
     draw_dirty(&s);
     write_ppm("short");
     CHECK(!lcd_scene_animating(&s));
     const lcd_band_t *t = &s.band[LCD_BAND_TITLE];
-    unsigned l, r;
     lit_span(t, &l, &r);
     CHECK(l > 0 && r + 1u < t->w);
     CHECK(l + 2 >= t->w - 1 - r && t->w - 1 - r + 2 >= l); /* left and right margin differ by at most 2 px */
@@ -200,7 +277,7 @@ static void test_idle_and_metadata(void) {
 
 static void test_scroll(void) {
     static lcd_scene_t s;
-    lcd_scene_init(&s, "X");
+    init_ready(&s, "X");
     lcd_info_t info = streaming("A Really Quite Remarkably Long Song Title That Cannot Fit", "An Artist Name That Is Also Far Too Long For This Screen",
                                 "Short");
     CHECK(lcd_scene_update(&s, &info, 1000));
@@ -292,7 +369,7 @@ static void test_scroll(void) {
 
 static void test_volume_popup(void) {
     static lcd_scene_t s;
-    lcd_scene_init(&s, "X");
+    init_ready(&s, "X");
     lcd_info_t info = streaming("Song", "Artist", "Album");
     info.volume = 100;
     lcd_scene_update(&s, &info, 1000); /* first connected sample: baseline, no popup */
@@ -321,13 +398,13 @@ static void test_volume_popup(void) {
     const lcd_band_t *bar = &s.band[LCD_BAND_POPUP_BAR];
     for (unsigned x = 0; x < bar->w; ++x) filled += screen[bar->y + 2][bar->x + x] == bar->fg;
     CHECK(filled == bar->w * 25 / 100);
-    CHECK(bar->fg == RGB565(144, 238, 144)); /* light green at low volume */
+    CHECK(bar->fg == RGB565(255, 255, 255)); /* white at low volume */
 
     /* A second change extends the popup; it stays for LCD_VOLUME_POPUP_MS after the last change. */
     info.volume = 64;
     lcd_scene_update(&s, &info, 3000);
     CHECK(s.popup_on && s.band[LCD_BAND_POPUP_BAR].pct == 50);
-    CHECK(s.band[LCD_BAND_POPUP_BAR].fg == RGB565(144, 238, 144));
+    CHECK(s.band[LCD_BAND_POPUP_BAR].fg == RGB565(255, 255, 255));
     info.volume = 120; /* ~94 %: loud */
     lcd_scene_update(&s, &info, 3000);
     CHECK(s.band[LCD_BAND_POPUP_BAR].fg == RGB565(255, 64, 64));
@@ -335,7 +412,7 @@ static void test_volume_popup(void) {
     write_ppm("volume_popup_high");
     info.volume = 64;
     lcd_scene_update(&s, &info, 3000);
-    CHECK(s.band[LCD_BAND_POPUP_BAR].fg == RGB565(144, 238, 144));
+    CHECK(s.band[LCD_BAND_POPUP_BAR].fg == RGB565(255, 255, 255));
     draw_dirty(&s);
     lcd_scene_update(&s, &info, 3000 + LCD_VOLUME_POPUP_MS - 1);
     CHECK(s.popup_on);
@@ -379,13 +456,17 @@ static void test_incremental(void) {
         if (k == 3) info.volume = 100;
         if (k == 5) info.volume = 20;
         lcd_scene_update(&s, steps[k].i, steps[k].t);
+        if (s.bg_dirty) { /* what the display task does when the splash ends */
+            paint_bg(&s);
+            s.bg_dirty = false;
+        }
         draw_dirty(&s);
         memcpy(inc, screen, sizeof inc);
         /* Fresh render of the same scene state. */
         fresh = s;
         lcd_scene_invalidate(&fresh);
         memset(screen, 0xA5, sizeof screen);
-        for (unsigned y = 0; y < LCD_HEIGHT; ++y) memset(screen[y], 0, sizeof screen[y]);
+        paint_bg(&fresh);
         draw_dirty(&fresh);
         CHECK(memcmp(inc, screen, sizeof inc) == 0);
         memcpy(screen, inc, sizeof inc);
@@ -399,7 +480,7 @@ static void test_incremental(void) {
     memcpy(inc, screen, sizeof inc);
     fresh = s;
     lcd_scene_invalidate(&fresh);
-    for (unsigned y = 0; y < LCD_HEIGHT; ++y) memset(screen[y], 0, sizeof screen[y]);
+    paint_bg(&fresh);
     draw_dirty(&fresh);
     CHECK(memcmp(inc, screen, sizeof inc) == 0);
 }
@@ -411,7 +492,7 @@ static void test_format_text(void) {
         {88200, 0, 606, "88.2kHz 606kbps"}, {96000, 0, 1212, "96kHz 1212kbps"}, {44100, 0, 0, "44.1kHz"}};
     for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
         static lcd_scene_t s;
-        lcd_scene_init(&s, "X");
+        init_ready(&s, "X");
         lcd_info_t info = streaming("T", "A", "B");
         info.rate = cases[i].rate;
         info.bits = cases[i].bits;
@@ -423,6 +504,29 @@ static void test_format_text(void) {
         CHECK(line_equal(&s.band[LCD_BAND_FORMAT].line, &want));
         CHECK(text_px(&want, LCD_FACE_17, 1) <= s.band[LCD_BAND_FORMAT].w);
     }
+}
+
+static void test_gradient(void) {
+    /* Dark on top, Spotify green (#1DB954) at the bottom, green channel never decreasing, blue/red follow. */
+    unsigned prev_g = 0;
+    for (unsigned y = 0; y < LCD_HEIGHT; ++y) {
+        const uint16_t c = grad_px(y);
+        const unsigned g = (c >> 5) & 0x3f;
+        CHECK(g >= prev_g);
+        prev_g = g;
+    }
+    const uint16_t top = grad_px(0), bottom = grad_px(LCD_HEIGHT - 1);
+    CHECK(((top >> 5) & 0x3f) < 4 && (top >> 11) < 2 && (top & 31) < 3);
+    CHECK(bottom == RGB565(29, 185, 84));
+    /* The rows under a band show the gradient of their own screen row, not one band-wide color. */
+    lcd_band_t b = {.x = 0, .y = 100, .w = 4, .h = 2, .kind = LCD_BAND_EMPTY, .grad = true};
+    uint16_t out[8];
+    CHECK(lcd_render_rows(&b, 0, 2, out) == 2);
+    CHECK(out[0] == lcd_background_row(100) && out[4] == lcd_background_row(101));
+    b.grad = false;
+    b.bg = RGB565(1, 2, 3);
+    lcd_render_rows(&b, 0, 2, out);
+    CHECK(out[0] == swap16(RGB565(1, 2, 3)));
 }
 
 static void test_text(void) {
@@ -474,6 +578,7 @@ int main(int argc, char **argv) {
     test_font();
     test_layout();
     test_text();
+    test_gradient();
     test_idle_and_metadata();
     test_scroll();
     test_volume_popup();

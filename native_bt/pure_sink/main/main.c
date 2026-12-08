@@ -1,4 +1,4 @@
-/* HiFi DM32 - pure A2DP playback sink on the in-house native_bt host.
+/* HiFi DRM - pure A2DP playback sink on the in-house native_bt host.
  *
  * Bluetooth Classic only (the ESP32 controller runs in dual mode because the
  * host's controller bring-up requires it, but nothing LE is enabled: no
@@ -45,13 +45,18 @@ _Static_assert(PURE_SINK_HOST_PRIORITY < ESP_TASK_BT_CONTROLLER_PRIO, "The host 
 _Static_assert(CONFIG_BTDM_CTRL_PINNED_TO_CORE == 1 && CONFIG_ESP_MAIN_TASK_AFFINITY == 1,
                "Controller and host owner share core 1; core 0 is reserved for decoding");
 
-#define DEVICE_NAME "HiFi DM32"
+#define DEVICE_NAME "HiFi DRM"
 #define L2CAP_RX_MAX 4096u
 #define PAIRING_WINDOW_MS 120000u
 #define INITIAL_VOLUME 100u /* AVRCP 0..127 (about -11 dB); the phone sets its own level on connect */
 #define HEAP_LOG_STREAMING_MS 10000u
 #define HEAP_LOG_IDLE_MS 60000u
 #define KEY_RELEASE_MS 100u
+#define KEY_QUEUE 4u /* AVRCP keys waiting for the one in flight to be released */
+#define AVRCP_PLAY 0x44
+#define AVRCP_PAUSE 0x46
+#define AVRCP_FORWARD 0x4b  /* next track */
+#define AVRCP_BACKWARD 0x4c /* previous track */
 #define RESTART_DELAY_MS 3000u
 
 static const char *TAG = "pure_sink";
@@ -382,7 +387,7 @@ void app_main(void) {
     gap_hooks.accept_classic = bt_security_accept;
     if (dbt_gap_init(&gap, &runtime.host, gap_config, gap_hooks) != DBT_OK) park("GAP");
     if (bt_security_init(&runtime, &gap, owner) != DBT_OK) park("Classic security / bond store");
-    if (!button_init(owner)) ESP_LOGW(TAG, "GPIO0 button unavailable");
+    if (!button_init(owner)) ESP_LOGW(TAG, "buttons unavailable");
 
     esp_bt_controller_config_t controller = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
     err = esp_bt_controller_init(&controller);
@@ -398,7 +403,7 @@ void app_main(void) {
     dbt_host_state_t host_seen = DBT_HOST_IDLE;
     dbt_gap_state_t gap_seen = DBT_GAP_IDLE;
     bool rx_flow_started = false, services = false, ready_logged = false, window = false;
-    uint8_t scan_seen = 0xff, key_pending = 0;
+    uint8_t scan_seen = 0xff, key_pending = 0, key_queue[KEY_QUEUE], key_queued = 0;
     uint32_t window_until = 0, key_release_at = 0, restart_at = 0, next_heap_log = now_ms() + HEAP_LOG_IDLE_MS;
 
     for (;;) {
@@ -438,19 +443,38 @@ void app_main(void) {
             if (bt_sdp_poll() != DBT_OK) dbt_runtime_abort(&runtime, DBT_FAULT_BAD_RESPONSE);
         }
 
-        /* BOOT button */
-        button_event_t button = button_poll(now);
-        if (button == BUTTON_SHORT && services && !key_pending) {
+        /* Buttons: BOOT (click = play/pause, double click = next, hold 3 s = pairing), GPIO12/13/14 = previous /
+         * play-pause / next. Keys are queued because only one AVRCP key is in flight at a time. */
+        const button_event_t ev_boot = button_poll(BUTTON_BOOT, now), ev_prev = button_poll(BUTTON_PREV, now),
+                             ev_play = button_poll(BUTTON_PLAY, now), ev_next = button_poll(BUTTON_NEXT, now);
+        uint8_t wanted[4], wanted_n = 0;
+        const char *why[4];
+        if (services && (ev_boot == BUTTON_SHORT || ev_boot == BUTTON_DOUBLE || ev_prev || ev_play || ev_next)) {
             static sink_avrcp_snapshot_t view;
-            uint8_t op = sink_avrcp_snapshot(&view) == DBT_OK && view.playback_status == 1 ? 0x46 /* PAUSE */ : 0x44 /* PLAY */;
+            const uint8_t toggle = sink_avrcp_snapshot(&view) == DBT_OK && view.playback_status == 1 ? AVRCP_PAUSE : AVRCP_PLAY;
+            if (ev_boot == BUTTON_SHORT) { why[wanted_n] = "BOOT click"; wanted[wanted_n++] = toggle; }
+            if (ev_boot == BUTTON_DOUBLE) { why[wanted_n] = "BOOT double click"; wanted[wanted_n++] = AVRCP_FORWARD; }
+            if (ev_prev == BUTTON_SHORT) { why[wanted_n] = "previous"; wanted[wanted_n++] = AVRCP_BACKWARD; }
+            if (ev_play == BUTTON_SHORT) { why[wanted_n] = "play/pause"; wanted[wanted_n++] = toggle; }
+            if (ev_next == BUTTON_SHORT) { why[wanted_n] = "next"; wanted[wanted_n++] = AVRCP_FORWARD; }
+        }
+        for (uint8_t i = 0; i < wanted_n; ++i) {
+            if (key_queued < KEY_QUEUE) key_queue[key_queued++] = wanted[i];
+            ESP_LOGI(TAG, "button (%s): %s", why[i],
+                     wanted[i] == AVRCP_PAUSE ? "pause" : wanted[i] == AVRCP_PLAY ? "play" : wanted[i] == AVRCP_FORWARD ? "next track" : "previous track");
+        }
+        if (!key_pending && key_queued) {
+            const uint8_t op = key_queue[0];
             if (sink_avrcp_key(op, false, now) == DBT_OK) {
                 key_pending = op;
                 key_release_at = now + KEY_RELEASE_MS;
-                ESP_LOGI(TAG, "button: %s", op == 0x46 ? "pause" : "play");
             } else {
                 ESP_LOGI(TAG, "button: no AVRCP connection");
             }
-        } else if (button == BUTTON_LONG) {
+            for (uint8_t i = 1; i < key_queued; ++i) key_queue[i - 1] = key_queue[i];
+            --key_queued;
+        }
+        if (ev_boot == BUTTON_LONG) {
             window = true;
             window_until = now + PAIRING_WINDOW_MS;
             bt_security_pairing_window(true);
@@ -539,6 +563,7 @@ void app_main(void) {
                 MIN_WAIT(bt_sdp_wait_ms());
             }
             if (key_pending) MIN_WAIT(until(t, key_release_at));
+            if (key_queued && !key_pending) MIN_WAIT(0u);
             if (window) MIN_WAIT(until(t, window_until));
             if (restart_at) MIN_WAIT(until(t, restart_at));
             if (scan_mismatch) MIN_WAIT(10u); /* retry a refused scan-mode command */

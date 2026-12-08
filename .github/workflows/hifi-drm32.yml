@@ -1,16 +1,16 @@
-name: Build firmware (esp32-ideaspark)
+name: Build firmware (hifi-drm32)
 
 on:
   push:
-    branches: [esp32-ideaspark]
-    tags: ["esp32-ideaspark-v*"]
+    branches: [hifi-drm32]
+    tags: ["hifi-drm32-v*"]
     paths-ignore:
       - "docs/**"
       - "**.md"
   workflow_dispatch:
 
 concurrency:
-  group: build-esp32-ideaspark-${{ github.ref }}
+  group: build-hifi-drm32-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    name: Build pure_sink (ESP32, ideaspark LCD)
+    name: Build pure_sink (HiFi DRM, ESP32 ideaspark LCD)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -88,7 +88,7 @@ jobs:
       - name: Flash address of the merged binary
         run: |
           echo "### Flashing" >> "$GITHUB_STEP_SUMMARY"
-          echo '`esptool.py --chip esp32 -b 460800 write_flash 0x0 esp32-hifi-a2dp-sink-ideaspark-merged.bin`' >> "$GITHUB_STEP_SUMMARY"
+          echo '`esptool.py --chip esp32 -b 460800 write_flash 0x0 esp32-hifi-a2dp-sink-hifi-drm32-merged.bin`' >> "$GITHUB_STEP_SUMMARY"
           echo "The merged image holds bootloader + partition table + app; flash it at 0x0 (this erases bonded phones, flash the app alone at 0x10000 to keep them)." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Collect artifacts
@@ -96,7 +96,7 @@ jobs:
           B=native_bt/pure_sink/build
           mkdir -p dist
           cp "$B"/*.bin "$B"/*.elf "$B"/*.map dist/ 2>/dev/null || true
-          cp "$B"/merged-binary.bin dist/esp32-hifi-a2dp-sink-ideaspark-merged.bin
+          cp "$B"/merged-binary.bin dist/esp32-hifi-a2dp-sink-hifi-drm32-merged.bin
           cp "$B"/bootloader/bootloader.bin dist/
           cp "$B"/partition_table/partition-table.bin dist/
           cp "$B"/flasher_args.json dist/ 2>/dev/null || true
@@ -105,7 +105,7 @@ jobs:
       - name: Upload firmware
         uses: actions/upload-artifact@v4
         with:
-          name: pure_sink-esp32-ideaspark-${{ github.sha }}
+          name: pure_sink-hifi-drm32-${{ github.sha }}
           path: dist/
           if-no-files-found: error
           retention-days: 30
@@ -113,7 +113,7 @@ jobs:
   release:
     name: Publish release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/esp32-ideaspark-v')
+    if: startsWith(github.ref, 'refs/tags/hifi-drm32-v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -121,7 +121,7 @@ jobs:
       - name: Download firmware
         uses: actions/download-artifact@v4
         with:
-          name: pure_sink-esp32-ideaspark-${{ github.sha }}
+          name: pure_sink-hifi-drm32-${{ github.sha }}
           path: dist
 
       - name: Create release

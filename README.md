@@ -48,7 +48,7 @@ The phone chooses the codec. Pick one in Android's Developer options, or let it 
 
 ## Hardware
 
-This branch (`esp32-ideaspark`) targets the **ideaspark ESP32 1.9" TFT LCD board** (ST7789, 170x320, 4 MB flash, no
+This branch (`hifi-drm32`, the "HiFi DRM" speaker) targets the **ideaspark ESP32 1.9" TFT LCD board** (ST7789, 170x320, 4 MB flash, no
 PSRAM). The three I2S pins are neighbours on the board's left header, in the same order as on a PCM5102A module:
 
 | ESP32 (ideaspark) | PCM5102A DAC |
@@ -76,9 +76,10 @@ The display (rendered by the same code the firmware runs, as pictures):
 | ![volume](docs/img/lcd-volume.png) | ![high volume](docs/img/lcd-volume-high.png) |
 
 * Any original ESP32 module with 4 MB flash (no PSRAM needed).
-* BOOT button (GPIO0): short press = play/pause, hold 3 s = pairing mode for 120 s.
-* Brightness button (GPIO13 to GND): each press steps the display backlight; the level is kept across power cycles.
-* The speaker shows up as **HiFi DM32**. Up to 8 devices are remembered; bonded devices reconnect on their own.
+* BOOT button (GPIO0): click = play/pause, double click = next track, hold 3 s = pairing mode for 120 s.
+* Media buttons (to GND): GPIO12 = previous track, GPIO13 = play/pause, GPIO14 = next track.
+* Brightness button (GPIO33 to GND): each press steps the display backlight; the level is kept across power cycles.
+* The speaker shows up as **HiFi DRM**. Up to 8 devices are remembered; bonded devices reconnect on their own.
 
 ## Build and flash
 

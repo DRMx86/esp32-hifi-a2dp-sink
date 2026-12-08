@@ -17,6 +17,10 @@
  *   | 96k/24                                    Playing |
  *   +--------------------------------------------------+
  *
+ * The background is a vertical gradient, dark on top, Spotify green (#1DB954) at the bottom. Without a phone the
+ * screen shows the device name (large, centered) and, a few seconds later, "Pairing..." below it. For the first
+ * LCD_SPLASH_MS after power-up a skull sits on plain black instead (no gradient).
+ *
  * When the phone changes the volume the three metadata lines are replaced for LCD_VOLUME_POPUP_MS by
  * "Volume  25%" with a bar, then the metadata comes back.
  * 5x7 font, ASCII plus a few folded Latin-1 and punctuation characters; anything else shows as '?'. */
@@ -31,6 +35,12 @@
 #define LCD_VOLUME_POPUP_MS 1500u
 #ifndef LCD_PAIRING_DOT_MS
 #define LCD_PAIRING_DOT_MS 400u /* the "Pairing..." dots add one every this long */
+#endif
+#ifndef LCD_SPLASH_MS
+#define LCD_SPLASH_MS 2500u /* skull splash (black, no gradient) after power-up */
+#endif
+#ifndef LCD_PAIRING_DELAY_MS
+#define LCD_PAIRING_DELAY_MS 3000u /* the "Pairing..." line shows up this long after the name, while no phone is connected */
 #endif
 #ifndef LCD_VOLUME_HIGH_PCT
 #define LCD_VOLUME_HIGH_PCT 80u /* the popup bar turns red from this volume on */
@@ -61,7 +71,7 @@ typedef struct {
     uint8_t n;
 } lcd_line_t;
 
-enum { LCD_BAND_EMPTY = 0, LCD_BAND_TEXT, LCD_BAND_BAR };
+enum { LCD_BAND_EMPTY = 0, LCD_BAND_TEXT, LCD_BAND_BAR, LCD_BAND_BITMAP };
 enum { LCD_ALIGN_LEFT = 0, LCD_ALIGN_CENTER, LCD_ALIGN_RIGHT };
 enum {
     LCD_BAND_CODEC,    /* top left */
@@ -73,6 +83,9 @@ enum {
     LCD_BAND_ALBUM,
     LCD_BAND_POPUP,    /* "Volume  25%" */
     LCD_BAND_POPUP_BAR,
+    LCD_BAND_NAME,     /* no phone: the device name, large, centered */
+    LCD_BAND_PAIRING,  /* no phone: "Pairing..." a little below, smaller and darker */
+    LCD_BAND_SPLASH,   /* power-up picture */
     LCD_BAND_COUNT
 };
 
@@ -84,6 +97,9 @@ typedef struct {
     uint8_t scale;       /* integer magnification of the face */
     uint8_t align;       /* LCD_ALIGN_*, for text that fits */
     uint8_t pct;         /* bar fill, 0..100 */
+    bool grad;           /* background is the screen gradient (else bg) */
+    const uint8_t *bits; /* LCD_BAND_BITMAP: 1 bpp XBM, drawn centered at 'scale' */
+    uint8_t bits_w, bits_h;
     bool scroll;         /* this band may scroll when its text is wider than the box */
     unsigned offset;     /* current scroll offset in pixels (0 if the text fits) */
     lcd_line_t line;
@@ -98,6 +114,11 @@ typedef struct {
     bool scroll_reset;   /* the text of a scrolling line changed: start the scroll over */
     bool popup_on, vol_valid;
     bool idle;           /* no phone: the pairing dots are counting */
+    bool started, splash;     /* splash: skull on black until splash_until_ms */
+    bool gradient;       /* the screen background is the gradient (everything but the splash) */
+    bool bg_dirty;       /* the background changed: the display task repaints it, then draws all bands */
+    bool idle_timing;
+    uint32_t splash_until_ms, idle_since_ms;
     uint8_t last_volume;
     uint32_t popup_until_ms;
 } lcd_scene_t;
@@ -117,6 +138,10 @@ void lcd_scene_band_done(lcd_scene_t *scene, unsigned band);
 void lcd_scene_invalidate(lcd_scene_t *scene);
 /* True while the screen changes by itself (scrolling text, running popup) and needs redraws at frame rate. */
 bool lcd_scene_animating(const lcd_scene_t *scene);
+
+/* The gradient background of screen row y (dark at the top, Spotify green at the bottom), RGB565 byte-swapped for the
+ * panel like lcd_render_rows output. */
+uint16_t lcd_background_row(unsigned y);
 
 /* Render rows [row0, row0 + rows) of a band into out (band.w * rows pixels, RGB565 already byte-swapped for the
  * panel's big-endian SPI format). rows is clipped to the band height; returns the number of rows rendered. */

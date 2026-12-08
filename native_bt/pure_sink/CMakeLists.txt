@@ -1,4 +1,4 @@
-# HiFi DM32 - pure A2DP playback sink on the native_bt host stack.
+# HiFi DRM - pure A2DP playback sink on the native_bt host stack.
 # Reuses (does not copy) the stack/codec components of esp32_probe.
 cmake_minimum_required(VERSION 3.22)
 
