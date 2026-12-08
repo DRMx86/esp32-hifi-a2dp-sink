@@ -28,8 +28,8 @@
 <text class="t" x="440" y="284">GPIO32  BLK (PWM)</text>
 <text class="h" x="440" y="328">Your wiring</text>
 <text class="t" x="440" y="352">GPIO0 (BOOT)</text><text class="d" x="440" y="370">click play/pause, 2x next, hold 3 s pairing</text>
-<text class="t" x="440" y="392">GPIO12 / 13 / 14</text><text class="d" x="440" y="410">previous / play-pause / next, other legs to GND</text>
-<text class="t" x="440" y="432">GPIO33</text><text class="d" x="440" y="450">brightness button, other leg to GND</text>
+<text class="t" x="440" y="392">GPIO16 / 17 / 19</text><text class="d" x="440" y="410">previous / play-pause / next, other legs to GND</text>
+<text class="t" x="440" y="432">GPIO13</text><text class="d" x="440" y="450">brightness button, other leg to GND</text>
 <text class="t" x="440" y="472">GPIO22</text><text class="d" x="440" y="490">status LED (optional): 3V3 - R - LED - GPIO22</text>
-<text class="d" x="30" y="530">Console UART0: GPIO1 (TX) / GPIO3 (RX). GPIO6-11 flash: unused. GPIO12 is a strapping pin: no pull-up on it.</text>
+<text class="d" x="30" y="530">Console UART0: GPIO1 (TX) / GPIO3 (RX). GPIO6-11 flash and GPIO12 strapping: unused.</text>
 </svg>

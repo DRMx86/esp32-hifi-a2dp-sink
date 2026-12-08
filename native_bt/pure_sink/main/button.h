@@ -1,6 +1,6 @@
 #ifndef PURE_SINK_BUTTON_H
 #define PURE_SINK_BUTTON_H
-/* Four active-low buttons: BOOT (GPIO0) and the previous / play / next keys on GPIO12/13/14. An edge interrupt only
+/* Four active-low buttons: BOOT (GPIO0) and the previous / play / next keys on GPIO16/17/19. An edge interrupt only
  * wakes the host owner; debouncing and timing run in button_poll on the owner.
  *
  *   BUTTON_BOOT   short = BUTTON_SHORT, two short presses in a row = BUTTON_DOUBLE, hold 3 s = BUTTON_LONG.

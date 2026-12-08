@@ -8,14 +8,12 @@
  *             VIN -> 3V3 (or VIN/5V if your module has a regulator)   GND -> GND   SCK -> GND
  *   Status LED (optional)  GPIO22, active low (3V3 -> R -> LED -> GPIO22)
  *   BOOT button            GPIO0 (on the board)
- *   Brightness button      GPIO33 -> push button -> GND (internal pull-up; each press steps the backlight level)
- *   Previous / Play-pause / Next buttons   GPIO12 / GPIO13 / GPIO14 -> push button -> GND (internal pull-up)
+ *   Brightness button      GPIO13 -> push button -> GND (internal pull-up; each press steps the backlight level)
+ *   Previous / Play-pause / Next buttons   GPIO16 / GPIO17 / GPIO19 -> push button -> GND (internal pull-up)
  *
- * Pins left alone on purpose: GPIO6..11 (flash), GPIO34..39 (input only), GPIO1/GPIO3 (console UART0), GPIO5, 16, 17,
- * 19, 21 (free for later). GPIO2 and GPIO15 are strapping pins, but the board's own LCD wiring uses them.
- * GPIO12 is the flash-voltage strapping pin (MTDI): it is only safe for the Previous button because the button pulls
- * it to GND (the 3.3 V setting every 3.3 V flash module expects) and nothing pulls it high. Do not add an external
- * pull-up to it, and do not hold the Previous button while powering on a module with 1.8 V flash. */
+ * Pins left alone on purpose: GPIO6..11 (flash), GPIO12 (flash-voltage strapping pin), GPIO34..39 (input only),
+ * GPIO1/GPIO3 (console UART0), GPIO5 and GPIO21 (free for later). GPIO2 and GPIO15 are strapping pins too, but the
+ * board's own LCD wiring uses them. GPIO16/17 are only special on PSRAM modules; this board has none. */
 #include <stdint.h>
 
 /* PCM5102A, I2S (no MCLK) */
@@ -33,10 +31,10 @@
 
 #define PIN_STATUS_LED 22
 #define PIN_BOOT_BUTTON 0
-#define PIN_DIM_BUTTON 33 /* push button to GND: display brightness (was GPIO13 before the media buttons) */
-#define PIN_KEY_PREV 12   /* push button to GND: previous track */
-#define PIN_KEY_PLAY 13   /* push button to GND: play / pause */
-#define PIN_KEY_NEXT 14   /* push button to GND: next track */
+#define PIN_DIM_BUTTON 13 /* push button to GND: display brightness */
+#define PIN_KEY_PREV 16   /* push button to GND: previous track */
+#define PIN_KEY_PLAY 17   /* push button to GND: play / pause */
+#define PIN_KEY_NEXT 19   /* push button to GND: next track */
 #define PIN_CONSOLE_TX 1
 #define PIN_CONSOLE_RX 3
 

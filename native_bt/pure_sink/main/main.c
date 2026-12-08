@@ -443,7 +443,7 @@ void app_main(void) {
             if (bt_sdp_poll() != DBT_OK) dbt_runtime_abort(&runtime, DBT_FAULT_BAD_RESPONSE);
         }
 
-        /* Buttons: BOOT (click = play/pause, double click = next, hold 3 s = pairing), GPIO12/13/14 = previous /
+        /* Buttons: BOOT (click = play/pause, double click = next, hold 3 s = pairing), GPIO16/17/19 = previous /
          * play-pause / next. Keys are queued because only one AVRCP key is in flight at a time. */
         const button_event_t ev_boot = button_poll(BUTTON_BOOT, now), ev_prev = button_poll(BUTTON_PREV, now),
                              ev_play = button_poll(BUTTON_PLAY, now), ev_next = button_poll(BUTTON_NEXT, now);
